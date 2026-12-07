@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>星港快递</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "IBM Plex Mono", "Microsoft YaHei", monospace;
+      background: #08131c;
+      color: #e8f7f7;
+      --cyan: #72f4e1;
+      --amber: #ffcb73;
+      --line: #31525e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      min-height: 100svh;
+      margin: 0;
+      padding: clamp(12px, 4vw, 42px);
+      display: grid;
+      place-items: center;
+      background: radial-gradient(ellipse at 80% 0%, #143949, transparent 63%);
+    }
+    main { width: min(100%, 700px); }
+    header { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; }
+    h1 { margin: 0; font-size: clamp(1.65rem, 6vw, 3.2rem); letter-spacing: .06em; }
+    .metrics { display: flex; gap: 14px; font-size: .95rem; }
+    #time { color: var(--cyan); }
+    #cargo { color: var(--amber); }
+    .instructions { margin: 8px 0 16px; color: #b6d0d9; line-height: 1.55; }
+    .board { position: relative; border: 1px solid #48818e; }
+    canvas { display: block; width: 100%; height: auto; background: #0b1b29; }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      gap: 12px;
+      padding: 12px;
+      text-align: center;
+      background: #07141ddc;
+    }
+    .overlay[hidden] { display: none; }
+    h2, #detail { margin: 0; }
+    h2 { color: var(--cyan); font-size: clamp(1.25rem, 4vw, 2.2rem); }
+    #detail { color: #c9dde4; }
+    button {
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    button:focus-visible, canvas:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+    #launch { padding: 9px 19px; border: 1px solid var(--cyan); background: var(--cyan); color: #0b2730; }
+    #launch:hover { background: #c2fff5; }
+    .directions { display: flex; justify-content: center; gap: 8px; margin-top: 13px; }
+    .directions button { min-width: 49px; min-height: 44px; border: 1px solid var(--line); background: #112937; }
+    .directions button:hover:not(:disabled) { background: #244752; }
+    button:disabled { cursor: default; opacity: .5; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>星港快递</h1>
+      <div class="metrics">
+        <span>剩余 <b id="time">45</b> 秒</span>
+        <span>货物 <b id="cargo">0 / 5</b></span>
+      </div>
+    </header>
+    <p class="instructions" id="instructions">用方向键或屏幕按钮移动。收齐 5 件金色货物，避开红色残骸。</p>
+    <div class="board">
+      <canvas id="board" width="672" height="420" tabindex="0" aria-label="星港航行区域" aria-describedby="instructions"></canvas>
+      <div class="overlay" id="overlay">
+        <h2 id="result" aria-live="polite">等待起飞</h2>
+        <p id="detail">货舱已清空，航行时限 45 秒。</p>
+        <button id="launch" type="button">开始任务</button>
+      </div>
+    </div>
+    <div class="directions" role="group" aria-label="飞船方向控制">
+      <button type="button" data-direction="ArrowLeft" aria-label="向左" disabled>←</button>
+      <button type="button" data-direction="ArrowUp" aria-label="向上" disabled>↑</button>
+      <button type="button" data-direction="ArrowDown" aria-label="向下" disabled>↓</button>
+      <button type="button" data-direction="ArrowRight" aria-label="向右" disabled>→</button>
+    </div>
+  </main>
+  <script>
+    const canvas = document.querySelector("#board");
+    const context = canvas.getContext("2d");
+    const timeLabel = document.querySelector("#time");
+    const cargoLabel = document.querySelector("#cargo");
+    const overlay = document.querySelector("#overlay");
+    const result = document.querySelector("#result");
+    const detail = document.querySelector("#detail");
+    const launch = document.querySelector("#launch");
+    const controls = document.querySelectorAll("[data-direction]");
+
+    const columns = 8;
+    const rows = 5;
+    const cell = 84;
+    const duration = 45;
+    const startingPosition = { x: 0, y: 4 };
+    const cargoSites = [[1, 3], [3, 4], [4, 1], [6, 2], [7, 0]];
+    const debris = [[2, 2], [2, 4], [3, 1], [4, 3], [5, 2], [6, 0], [6, 3]];
+    const directions = new Map([
+      ["ArrowLeft", [-1, 0]], ["ArrowUp", [0, -1]],
+      ["ArrowDown", [0, 1]], ["ArrowRight", [1, 0]],
+    ]);
+    const symbols = {
+      cargo: { color: "#ffcb73", points: [[0,-17],[17,0],[0,17],[-17,0]] },
+      debris: { color: "#ff8075", points: [[-16,-7],[-7,-18],[13,-12],[18,3],[5,17],[-11,11]] },
+      ship: { color: "#72f4e1", points: [[0,-23],[17,15],[0,8],[-17,15]] },
+    };
+
+    let player = { ...startingPosition };
+    let remainingCargo = [...cargoSites];
+    let deadline = 0;
+    let timer = null;
+
+    function drawSymbol([x, y], { color, points }) {
+      context.save();
+      context.translate(x * cell + cell / 2, y * cell + cell / 2);
+      context.beginPath();
+      for (const [pointX, pointY] of points) context.lineTo(pointX, pointY);
+      context.closePath();
+      context.fillStyle = color;
+      context.shadowColor = color;
+      context.shadowBlur = 12;
+      context.fill();
+      context.restore();
+    }
+
+    function drawBoard() {
+      context.fillStyle = "#0b1b29";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.strokeStyle = "#20404e";
+      context.fillStyle = "#568292";
+      for (let y = 0; y < rows; y += 1) {
+        for (let x = 0; x < columns; x += 1) {
+          context.strokeRect(x * cell + 0.5, y * cell + 0.5, cell - 1, cell - 1);
+          context.fillRect(x * cell + 12 + (x * 13 + y * 7) % 57, y * cell + 13 + (y * 16 + x * 9) % 56, 2, 2);
+        }
+      }
+      for (const site of remainingCargo) drawSymbol(site, symbols.cargo);
+      for (const site of debris) drawSymbol(site, symbols.debris);
+      drawSymbol([player.x, player.y], symbols.ship);
+      cargoLabel.textContent = (cargoSites.length - remainingCargo.length) + " / " + cargoSites.length;
+    }
+
+    function finish(title, message) {
+      clearInterval(timer);
+      timer = null;
+      for (const control of controls) control.disabled = true;
+      overlay.hidden = false;
+      result.textContent = title;
+      detail.textContent = message;
+      launch.textContent = "重新起飞";
+      launch.focus();
+    }
+
+    function updateClock() {
+      const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+      timeLabel.textContent = seconds;
+      if (seconds === 0) finish("任务超时", "燃料已用尽。");
+    }
+
+    function start() {
+      player = { ...startingPosition };
+      remainingCargo = [...cargoSites];
+      deadline = performance.now() + duration * 1000;
+      timer = setInterval(updateClock, 100);
+      updateClock();
+      overlay.hidden = true;
+      for (const control of controls) control.disabled = false;
+      drawBoard();
+      canvas.focus();
+    }
+
+    function move(direction) {
+      if (timer === null) return;
+      if (performance.now() >= deadline) {
+        updateClock();
+        return;
+      }
+      const [dx, dy] = directions.get(direction);
+      const x = player.x + dx;
+      const y = player.y + dy;
+      if (x < 0 || x >= columns || y < 0 || y >= rows) return;
+
+      player = { x, y };
+      remainingCargo = remainingCargo.filter(([siteX, siteY]) => siteX !== x || siteY !== y);
+      drawBoard();
+      if (debris.some(([siteX, siteY]) => siteX === x && siteY === y)) {
+        finish("航行中断", "飞船撞上了红色残骸。");
+      } else if (remainingCargo.length === 0) {
+        finish("配送完成", "五件货物全部送达。");
+      }
+    }
+
+    launch.addEventListener("click", start);
+    for (const control of controls) {
+      control.addEventListener("click", () => move(control.dataset.direction));
+    }
+    document.addEventListener("keydown", (event) => {
+      if (timer === null || !directions.has(event.key)) return;
+      event.preventDefault();
+      if (!event.repeat) move(event.key);
+    });
+    drawBoard();
+  </script>
+</body>
+</html>

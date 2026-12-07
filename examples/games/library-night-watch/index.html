@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>图书馆夜巡</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Instrument Serif", "Songti SC", SimSun, serif;
+      background: #1a1814;
+      color: #f2e6cc;
+      --gold: #eac484;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100svh;
+      display: grid;
+      place-items: center;
+      padding: clamp(14px, 4vw, 44px);
+      background: radial-gradient(ellipse at 27% 22%, #423323, transparent 65%);
+    }
+    main {
+      width: min(100%, 940px);
+      display: grid;
+      grid-template-columns: 4fr 5fr;
+      border: 1px solid #786043;
+      background: #251f18;
+      box-shadow: 0 22px 70px #100d0ac9;
+    }
+    .scene {
+      position: relative;
+      min-height: 380px;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse at 50% 33%, #c19958 0%, #7c5b39 18%, transparent 52%),
+        repeating-linear-gradient(90deg, #291d16 0 9px, #3b2a20 10px 12px);
+    }
+    .scene::before {
+      content: "";
+      position: absolute;
+      inset: 12% 19% 15%;
+      border-radius: 48% 48% 0 0 / 32% 32% 0 0;
+      border: 10px solid #503523;
+      outline: 1px solid #a47b4f;
+      background:
+        linear-gradient(90deg, transparent 48%, #422d24 48% 52%, transparent 52%),
+        linear-gradient(transparent 59%, #422d24 59% 62%, transparent 62%),
+        radial-gradient(circle at 73% 27%, #ffde9a 0 9%, transparent 10%),
+        linear-gradient(#232936, #5a4c45);
+      box-shadow: inset 0 0 0 2px #bd8857, 0 0 45px #e6aa625c;
+    }
+    .scene::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(0deg, #160f0bf2, transparent 52%);
+    }
+    .scene[data-room="reading"] { filter: sepia(.35) brightness(1.16); }
+    .scene[data-room="archive"] { filter: hue-rotate(322deg) brightness(.85); }
+    .story { padding: clamp(24px, 5vw, 56px); }
+    header { border-bottom: 1px solid #705a3c; padding-bottom: 18px; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(2rem, 5vw, 3.5rem); line-height: 1.1; letter-spacing: .07em; }
+    h2 { font-size: 1.5rem; margin: 24px 0 10px; color: var(--gold); }
+    p { line-height: 1.85; color: #e0d0b9; min-height: 4.2em; }
+    .choices { display: grid; gap: 9px; margin-top: 22px; }
+    button {
+      width: 100%;
+      padding: 12px 14px;
+      border: 1px solid #98754e;
+      background: #32271d;
+      color: #fff1d5;
+      text-align: left;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover { background: #57402b; }
+    button:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+    @media (max-width: 670px) {
+      main { grid-template-columns: 1fr; }
+      .scene { min-height: 150px; }
+      .scene::before { inset: 14% 30% -25%; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="scene" id="scene" aria-hidden="true"></div>
+    <div class="story">
+      <header><h1>图书馆夜巡</h1></header>
+      <h2 id="location" tabindex="-1" aria-describedby="description"></h2>
+      <p id="description"></p>
+      <div class="choices" id="choices"></div>
+    </div>
+  </main>
+  <script>
+    const rooms = {
+      lobby: {
+        title: "闭馆之后",
+        description: "午夜，你提着灯进行最后一轮巡查。阅览室有人翻页，档案室门底却透出一点蓝光。",
+        choices: [["前往阅览室", "reading"], ["前往档案室", "archive"]],
+      },
+      reading: {
+        title: "深夜的借书人",
+        description: "空椅旁摊着一本童话书。借书卡上的名字渐渐褪色，你认出那是多年前第一次来这里的自己。",
+        choices: [["在借书卡上续借一次", "readerEnding"]],
+      },
+      archive: {
+        title: "夹在墙里的月色",
+        description: "档案柜里有一封寄错地址的旧信。纸边泛着蓝光，信封上的月牙印记正对着最高的一扇窗。",
+        choices: [["把信放到月光里", "letterEnding"]],
+      },
+      readerEnding: {
+        title: "结局 · 永不逾期",
+        description: "翻页声停了。童话书合上，你的名字重新浮现，借书日期改成了明天。窗外已泛起晨光。",
+        choices: [["重新夜巡", "lobby"]],
+        scene: "reading",
+      },
+      letterEnding: {
+        title: "结局 · 月下投递",
+        description: "一只纸鹤从信封里钻出，沿着月光飞走。档案柜上的蓝光消失了，你在值班簿上记下「已送达」。",
+        choices: [["重新夜巡", "lobby"]],
+        scene: "archive",
+      },
+    };
+
+    const scene = document.querySelector("#scene");
+    const locationHeading = document.querySelector("#location");
+    const description = document.querySelector("#description");
+    const choices = document.querySelector("#choices");
+
+    function showRoom(roomId, moveFocus = true) {
+      const room = rooms[roomId];
+      scene.dataset.room = room.scene ?? roomId;
+      locationHeading.textContent = room.title;
+      description.textContent = room.description;
+      const buttons = room.choices.map(([label, destination]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.addEventListener("click", () => showRoom(destination));
+        return button;
+      });
+      choices.replaceChildren(...buttons);
+      if (moveFocus) locationHeading.focus();
+    }
+
+    showRoom("lobby", false);
+  </script>
+</body>
+</html>
