@@ -3,6 +3,7 @@ from datetime import timezone
 import pika
 
 from ..core.game_queue import publish_game_interaction
+from ..core.game_heat import record_game_heat
 from ..models.games import Game
 from ..repositories import games
 from .exceptions import ServiceError
@@ -11,19 +12,48 @@ from .exceptions import ServiceError
 COMMENT_PAGE_SIZE = 20
 
 
-def build_game_detail(game: Game, like_count: int, liked: bool) -> dict:
+def build_game_detail(game: Game, like_count: int, liked: bool, favorited: bool) -> dict:
     """组装现有作品 API 字段，将数据库时间标记为 UTC。"""
     return {
         "slug": game.slug, "title": game.title, "author": game.author,
         "description": game.description, "cover_url": game.cover_url, "tags": game.tags,
         "published_at": game.published_at.replace(tzinfo=timezone.utc),
-        "like_count": like_count, "liked": liked,
+        "like_count": like_count, "liked": liked, "play_count": game.play_count, "favorited": favorited,
     }
 
 
-def get_game_list(viewer_id: str | None) -> list[dict]:
+def get_game_list(
+    viewer_id: str | None, q: str | None, tag: str | None, limit: int | None, offset: int,
+) -> list[dict]:
     """返回按发布时间排序的公开作品。"""
-    return [build_game_detail(*row) for row in games.get_published_games(viewer_id)]
+    rows = games.get_published_games(
+        viewer_id, q=q.strip() if q else None, tag=tag.strip() if tag else None,
+        limit=limit or (20 if q or tag or offset else None), offset=offset,
+    )
+    return [build_game_detail(*row) for row in rows]
+
+
+def get_favorites(user_id: str, limit: int, offset: int) -> list[dict]:
+    rows = games.get_published_games(user_id, limit=limit, offset=offset, favorites_only=True)
+    return [build_game_detail(*row) for row in rows]
+
+
+def record_play(slug: str, operation_id: str) -> dict:
+    result = games.save_game_play(slug, operation_id)
+    if result is None:
+        raise ServiceError(404, "该作品不存在或暂未发布。")
+    count, heat = result
+    record_game_heat(heat)
+    return {"play_count": count}
+
+
+def set_favorite(slug: str, user_id: str, favorited: bool) -> dict:
+    result = games.save_game_favorite(slug, user_id, favorited)
+    if result is None:
+        raise ServiceError(404, "该作品不存在或暂未发布。")
+    state, heat = result
+    record_game_heat(heat)
+    return {"favorited": state}
 
 
 def get_game_detail(slug: str, viewer_id: str | None = None) -> dict:

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query, Response
 
-from ..schemas.games import GameCommentRequest, GameLikeRequest
+from ..schemas.games import GameCommentRequest, GameFavoriteRequest, GameLikeRequest, GameOperationRequest
 from ..services import games
 from ..utils.auth import get_current_user_id, get_optional_user_id, require_same_origin
 
@@ -12,13 +12,29 @@ router = APIRouter()
 GameSlug = Annotated[str, Path(max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")]
 GameUser = Annotated[str, Depends(get_current_user_id)]
 Viewer = Annotated[str | None, Depends(get_optional_user_id)]
+GameListOffset = Annotated[int, Query(ge=0, le=2147483647)]
 
 
 @router.get("/api/games", name="list_games")
-def get_game_list(response: Response, user_id: Viewer):
+def get_game_list(
+    response: Response, user_id: Viewer,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+    tag: Annotated[str | None, Query(max_length=80)] = None,
+    limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+    offset: GameListOffset = 0,
+):
     """列出公开作品，附带当前访客的点赞状态。"""
     response.headers["Cache-Control"] = "no-store"
-    return games.get_game_list(user_id)
+    return games.get_game_list(user_id, q, tag, limit, offset)
+
+
+@router.get("/api/me/favorites", name="list_game_favorites")
+def get_game_favorites(
+    response: Response, user_id: GameUser,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20, offset: GameListOffset = 0,
+):
+    response.headers["Cache-Control"] = "no-store"
+    return games.get_favorites(user_id, limit, offset)
 
 
 @router.get("/api/games/{slug}", name="read_game")
@@ -26,6 +42,17 @@ def get_game_detail(slug: GameSlug, response: Response, user_id: Viewer):
     """读取指定作品的公开详情。"""
     response.headers["Cache-Control"] = "no-store"
     return games.get_game_detail(slug, user_id)
+
+
+@router.post("/api/games/{slug}/plays", dependencies=[Depends(require_same_origin)], name="record_game_play")
+def record_game_play(slug: GameSlug, body: GameOperationRequest):
+    """一次 Play 点击传入一个 UUID，重试时复用。"""
+    return games.record_play(slug, str(body.id))
+
+
+@router.put("/api/games/{slug}/favorite", dependencies=[Depends(require_same_origin)], name="set_game_favorite")
+def set_game_favorite(slug: GameSlug, body: GameFavoriteRequest, user_id: GameUser):
+    return games.set_favorite(slug, user_id, body.favorited)
 
 
 @router.get("/api/games/{slug}/comments", name="read_comments")

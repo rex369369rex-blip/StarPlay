@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS games (
     tags JSON NOT NULL,
     status ENUM('draft', 'published') NOT NULL,
     published_at DATETIME(6) NULL,
+    play_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    popularity BIGINT UNSIGNED NOT NULL DEFAULT 0,
     INDEX games_publication (status, published_at, slug)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -45,3 +47,28 @@ VALUES
      '驾驶飞船穿过布满残骸的星港，在燃料耗尽前收齐五件货物。每一次转向都关系到配送结果。',
      '/starport-cover.webp', JSON_ARRAY('益智', '街机'), 'published', UTC_TIMESTAMP(6))
 ON DUPLICATE KEY UPDATE slug = games.slug;
+
+CREATE TABLE IF NOT EXISTS game_plays (
+    game_slug VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    PRIMARY KEY (game_slug, id),
+    FOREIGN KEY (game_slug) REFERENCES games(slug)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS game_favorites (
+    user_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    game_slug VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    PRIMARY KEY (user_id, game_slug),
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    FOREIGN KEY (game_slug) REFERENCES games(slug)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS game_heat_cooldowns (
+    game_slug VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    user_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    kind ENUM('like', 'favorite') NOT NULL,
+    awarded_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (game_slug, user_id, kind),
+    FOREIGN KEY (game_slug) REFERENCES games(slug),
+    FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB;

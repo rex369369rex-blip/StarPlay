@@ -17,6 +17,21 @@ def initialize_database() -> None:
         """).scalar_one()
         if nullable == "NO":
             connection.exec_driver_sql("ALTER TABLE users MODIFY password_hash VARCHAR(255) CHARACTER SET ascii NULL")
-        for statement in (SQL_DIRECTORY / "games.sql").read_text(encoding="utf-8").split(";"):
-            if statement.strip():
-                connection.exec_driver_sql(statement)
+        lock = "CONCAT('starplay-games-', SHA1(DATABASE()))"
+        if connection.exec_driver_sql(f"SELECT GET_LOCK({lock}, 30)").scalar_one() != 1:
+            raise RuntimeError("Could not acquire the game schema initialization lock")
+        try:
+            for statement in (SQL_DIRECTORY / "games.sql").read_text(encoding="utf-8").split(";"):
+                if statement.strip():
+                    connection.exec_driver_sql(statement)
+            columns = set(connection.exec_driver_sql("""
+                SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'games'
+            """).scalars())
+            for name in ("play_count", "popularity"):
+                if name not in columns:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE games ADD COLUMN {name} BIGINT UNSIGNED NOT NULL DEFAULT 0"
+                    )
+        finally:
+            connection.exec_driver_sql(f"SELECT RELEASE_LOCK({lock})")

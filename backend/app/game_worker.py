@@ -5,6 +5,7 @@ import time
 import pika
 from sqlalchemy.exc import InterfaceError, OperationalError
 
+from .core.game_heat import get_heat_weights, record_game_heat
 from .core.game_queue import QUEUE, open_game_queue_channel
 from .repositories.games import save_game_interaction
 
@@ -14,12 +15,14 @@ logger = logging.getLogger(__name__)
 
 def consume_game_interaction(channel, delivery, properties, body) -> None:
     """在数据库事务成功提交后确认消息。"""
-    save_game_interaction(json.loads(body))
+    heat = save_game_interaction(json.loads(body))
+    record_game_heat(heat)
     channel.basic_ack(delivery.delivery_tag)
 
 
 def run_game_worker() -> None:
     """持续消费互动消息，连接故障时等待并重连。"""
+    get_heat_weights()
     while True:
         try:
             with open_game_queue_channel() as channel:

@@ -21,6 +21,8 @@ class Game(Base):
     tags: Mapped[list[str]] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(ENUM("draft", "published"))
     published_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=6))
+    play_count: Mapped[int] = mapped_column(BIGINT(unsigned=True))
+    popularity: Mapped[int] = mapped_column(BIGINT(unsigned=True))
 
 
 class GameLike(Base):
@@ -30,6 +32,29 @@ class GameLike(Base):
 
     game_slug: Mapped[str] = mapped_column(ForeignKey("games.slug"), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+
+
+class GamePlay(Base):
+    __tablename__ = "game_plays"
+
+    game_slug: Mapped[str] = mapped_column(ForeignKey("games.slug"), primary_key=True)
+    id: Mapped[str] = mapped_column(CHAR(36, charset="ascii", collation="ascii_bin"), primary_key=True)
+
+
+class GameFavorite(Base):
+    __tablename__ = "game_favorites"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    game_slug: Mapped[str] = mapped_column(ForeignKey("games.slug"), primary_key=True)
+
+
+class GameHeatCooldown(Base):
+    __tablename__ = "game_heat_cooldowns"
+
+    game_slug: Mapped[str] = mapped_column(ForeignKey("games.slug"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    kind: Mapped[str] = mapped_column(ENUM("like", "favorite"), primary_key=True)
+    awarded_at: Mapped[datetime] = mapped_column(DATETIME(fsp=6))
 
 
 class GameComment(Base):

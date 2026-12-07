@@ -4,11 +4,17 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 
-class GameLikeRequest(BaseModel):
+class GameOperationRequest(BaseModel):
     id: UUID
+
+
+class GameLikeRequest(GameOperationRequest):
     liked: bool
 
 
-class GameCommentRequest(BaseModel):
-    id: UUID
+class GameCommentRequest(GameOperationRequest):
     content: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class GameFavoriteRequest(BaseModel):
+    favorited: bool
