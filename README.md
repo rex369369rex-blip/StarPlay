@@ -1,12 +1,32 @@
 # 星游工坊
 
-## 启动 Auth 模块
+## 本地启动
 
 1. 复制 `.env.example` 为 `.env`，填写 `MYSQL_PASSWORD` 和至少 32 字节的随机 `AUTH_JWT_SECRET`。`AUTH_ORIGIN` 默认对应本地浏览器地址 `http://localhost:8080`。
-2. 在仓库根目录运行 `docker compose up --build`。等 MySQL、Redis 健康检查通过且 FastAPI 完成启动后，打开 [账号页面](http://localhost:8080)。
+2. 在仓库根目录运行 `docker compose up --build`。Compose 启动 MySQL、Redis、RabbitMQ、FastAPI、Vue 和游戏互动 Worker。打开 [发现页](http://localhost:8080) 或 [账号页面](http://localhost:8080/login)。
 3. 切到「注册」，填写邮箱和至少 8 字符的密码。注册成功后登录，进入 `/create` 查看当前账号。刷新页面确认会话恢复，退出后重新访问 `/create` 应回到登录页。
 
 浏览器通过同源代理访问 FastAPI。HTTPS 入口需要将 `AUTH_ORIGIN` 设为对应的 `https://` 源，服务会为刷新 Cookie 加上 `Secure`。
+
+## Home 与作品详情
+
+首次启动时，FastAPI 在 MySQL 写入《图书馆夜巡》和《星港快递》的作品元数据。封面由前端静态服务提供。访客可浏览、搜索和按标签筛选作品，打开详情后可查看封面、简介、发布时间和评论。详情页显示「暂未开放游玩」。
+
+1. 未登录时打开首页，确认两张作品卡片显示封面、标题、简介、标签、发布时间和点赞数。输入「星港」或筛选「互动剧情」，确认列表按条件变化。
+2. 点击任意作品，确认进入对应的 `/games/<slug>`，刷新后仍可打开。
+3. 从详情页登录，点赞、取消点赞并发表评论。等页面更新后刷新，确认点赞状态、数量和评论仍与数据库一致。评论显示玩家代号。
+4. 在测试环境执行 `docker compose stop game-worker`，再提交一次互动。写接口应返回 HTTP 202，状态为 `pending`。执行 `docker compose start game-worker` 后，状态应变为 `applied`，刷新详情页可见结果。
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/games` | 获取已发布作品列表 |
+| `GET /api/games/{slug}` | 获取作品详情 |
+| `GET /api/games/{slug}/comments` | 获取评论，使用响应里的 `next_before` 作为下一页的 `before` 参数 |
+| `PUT /api/games/{slug}/like` | 提交 `{id, liked}`，设置本人点赞状态 |
+| `POST /api/games/{slug}/comments` | 提交 `{id, content}`，发表评论 |
+| `GET /api/game-interactions/{id}` | 使用同一账号查询互动处理结果 |
+
+互动写接口要求 Bearer JWT，`id` 由客户端生成，重试沿用同一个 UUID。API 收到 RabbitMQ 的发布确认后返回 202。Worker 在同一 MySQL 事务内保存互动结果和操作记录，提交成功后确认消息。重复消息不会重复入库。已有 RabbitMQ 数据卷保留最初创建的账号凭据。
 
 ## 接口与会话
 

@@ -66,3 +66,15 @@ export const logout = () => withSessionLock(async () => {
   await request('logout', 'POST')
   accessToken = ''
 })
+
+export async function sessionFetch(path, options) {
+  const send = () => fetch(path, {
+    ...options,
+    headers: { ...options?.headers, Authorization: `Bearer ${accessToken}` },
+  })
+  if (!accessToken) await currentUser()
+  const response = await send()
+  if (response.status !== 401) return response
+  await currentUser()
+  return send()
+}

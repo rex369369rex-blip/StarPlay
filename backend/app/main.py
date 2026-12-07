@@ -7,13 +7,14 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import jwt
+import pika
 import pymysql
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path as PathParam, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -21,6 +22,8 @@ from pydantic import BaseModel, EmailStr, Field
 from redis import Redis
 from redis.exceptions import RedisError
 
+from .db import mysql
+from .game_queue import publish_interaction
 from .google import CALLBACK_PATH, FLOW_COOKIE, FLOW_SECONDS, JWKS_URL, GoogleLogin, GoogleLoginError
 
 
@@ -50,22 +53,6 @@ dummy_hash = passwords.hash(secrets.token_urlsafe(32))
 bearer = HTTPBearer(auto_error=False)
 
 
-def mysql():
-    return pymysql.connect(
-        host=os.getenv("MYSQL_HOST", "mysql"),
-        port=int(os.getenv("MYSQL_PORT", "3306")),
-        user=os.environ["MYSQL_USER"],
-        password=os.environ["MYSQL_PASSWORD"],
-        database=os.environ["MYSQL_DATABASE"],
-        charset="utf8mb4",
-        cursorclass=pymysql.cursors.DictCursor,
-        autocommit=True,
-        connect_timeout=5,
-        read_timeout=5,
-        write_timeout=5,
-    )
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     secret = os.environ["AUTH_JWT_SECRET"]
@@ -93,6 +80,9 @@ async def lifespan(app: FastAPI):
             """)
             if cursor.fetchone()["IS_NULLABLE"] == "NO":
                 cursor.execute("ALTER TABLE users MODIFY password_hash VARCHAR(255) CHARACTER SET ascii NULL")
+            for statement in Path(__file__).with_name("games.sql").read_text(encoding="utf-8").split(";"):
+                if statement.strip():
+                    cursor.execute(statement)
         yield
     finally:
         app.state.redis.close()
@@ -122,13 +112,16 @@ class AccessToken(BaseModel):
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, error: RequestValidationError):
-    return JSONResponse({"detail": "邮箱格式无效或密码长度不符合要求。"}, status_code=422)
+    detail = ("邮箱格式无效或密码长度不符合要求。" if request.url.path.startswith(AUTH_PATH)
+              else "请求内容格式或长度无效。")
+    return JSONResponse({"detail": detail}, status_code=422)
 
 
 @app.exception_handler(RedisError)
 @app.exception_handler(pymysql.OperationalError)
 async def storage_error(request: Request, error: Exception):
-    return JSONResponse({"detail": "登录服务暂时不可用，请稍后重试。"}, status_code=503)
+    service = "登录服务" if request.url.path.startswith(AUTH_PATH) else "作品服务"
+    return JSONResponse({"detail": f"{service}暂时不可用，请稍后重试。"}, status_code=503)
 
 
 def require_same_origin(request: Request):
@@ -371,3 +364,129 @@ def logout(request: Request, response: Response, credentials: Annotated[
         redis.eval(REVOKE, 1, session_key(cookie[0]), "refresh_token_hash", cookie[1])
     response.delete_cookie(COOKIE, **cookie_options(request))
     response.headers["Cache-Control"] = "no-store"
+
+
+GameSlug = Annotated[str, PathParam(max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")]
+GameUser = Annotated[str, Depends(authenticated_user_id)]
+GAME_FIELDS = """
+    SELECT g.slug, g.title, g.author, g.description, g.cover_url, g.tags, g.published_at,
+        (SELECT COUNT(*) FROM game_likes l WHERE l.game_slug=g.slug) AS like_count,
+        EXISTS(SELECT 1 FROM game_likes l WHERE l.game_slug=g.slug AND l.user_id=%s) AS liked
+    FROM games g WHERE g.status='published'
+"""
+
+
+class LikeCommand(BaseModel):
+    id: UUID
+    liked: bool
+
+
+class CommentCommand(BaseModel):
+    id: UUID
+    content: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+def optional_user_id(request: Request, credentials: Annotated[
+    HTTPAuthorizationCredentials | None, Depends(bearer)
+]):
+    return authenticated_user_id(request, credentials) if credentials else None
+
+
+Viewer = Annotated[str | None, Depends(optional_user_id)]
+
+
+def game_metadata(row):
+    row["tags"] = json.loads(row["tags"])
+    row["published_at"] = row["published_at"].replace(tzinfo=timezone.utc)
+    row["liked"] = bool(row["liked"])
+    return row
+
+
+def published_game(slug, user_id=None):
+    with mysql() as connection, connection.cursor() as cursor:
+        cursor.execute(GAME_FIELDS + " AND g.slug=%s", (user_id, slug))
+        row = cursor.fetchone()
+    if row is None:
+        raise HTTPException(404, "该作品不存在或暂未发布。")
+    return game_metadata(row)
+
+
+@app.get("/api/games")
+def list_games(response: Response, user_id: Viewer):
+    with mysql() as connection, connection.cursor() as cursor:
+        cursor.execute(GAME_FIELDS + " ORDER BY g.published_at DESC, g.slug", (user_id,))
+        rows = cursor.fetchall()
+    response.headers["Cache-Control"] = "no-store"
+    return [game_metadata(row) for row in rows]
+
+
+@app.get("/api/games/{slug}")
+def read_game(slug: GameSlug, response: Response, user_id: Viewer):
+    response.headers["Cache-Control"] = "no-store"
+    return published_game(slug, user_id)
+
+
+@app.get("/api/games/{slug}/comments")
+def read_comments(slug: GameSlug, response: Response, before: Annotated[
+    int | None, Query(ge=1, le=18446744073709551615)
+] = None):
+    with mysql() as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM games WHERE slug=%s AND status='published'", (slug,))
+        if not cursor.fetchone():
+            raise HTTPException(404, "该作品不存在或暂未发布。")
+        query = """
+            SELECT id, LEFT(user_id, 8) AS author_code, content, created_at
+            FROM game_comments WHERE game_slug=%s
+        """
+        params = (slug,)
+        if before is not None:
+            query += " AND id < %s"
+            params += (before,)
+        cursor.execute(query + " ORDER BY id DESC LIMIT 21", params)
+        rows = cursor.fetchall()
+    response.headers["Cache-Control"] = "no-store"
+    for row in rows:
+        row["id"] = str(row["id"])
+        row["author"] = f'玩家 {row.pop("author_code")}'
+        row["created_at"] = row["created_at"].replace(tzinfo=timezone.utc)
+    return {"items": rows[:20], "next_before": rows[19]["id"] if len(rows) > 20 else None}
+
+
+def interaction_status(user_id, interaction_id):
+    with mysql() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT status FROM game_interactions WHERE user_id=%s AND id=%s",
+            (user_id, interaction_id),
+        )
+        row = cursor.fetchone()
+    return row["status"] if row else "pending"
+
+
+def enqueue_interaction(slug, user_id, interaction_id, kind, **values):
+    published_game(slug)
+    status = interaction_status(user_id, interaction_id)
+    if status == "pending":
+        try:
+            publish_interaction({"id": interaction_id, "user_id": user_id, "slug": slug, "kind": kind, **values})
+        except (pika.exceptions.AMQPError, OSError):
+            raise HTTPException(503, "暂时无法确认提交，请重试。") from None
+    return {"id": interaction_id, "status": status}
+
+
+@app.put("/api/games/{slug}/like", status_code=202, dependencies=[Depends(require_same_origin)])
+def set_game_like(slug: GameSlug, body: LikeCommand, user_id: GameUser):
+    return enqueue_interaction(slug, user_id, str(body.id), "like", liked=body.liked)
+
+
+@app.post("/api/games/{slug}/comments", status_code=202, dependencies=[Depends(require_same_origin)])
+def add_game_comment(slug: GameSlug, body: CommentCommand, user_id: GameUser):
+    content = body.content.strip()
+    if not content:
+        raise HTTPException(422, "请输入评论内容。")
+    return enqueue_interaction(slug, user_id, str(body.id), "comment", content=content)
+
+
+@app.get("/api/game-interactions/{interaction_id}")
+def read_interaction(interaction_id: UUID, response: Response, user_id: GameUser):
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": str(interaction_id), "status": interaction_status(user_id, str(interaction_id))}

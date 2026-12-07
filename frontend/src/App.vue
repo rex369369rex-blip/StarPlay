@@ -13,6 +13,8 @@ const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 const googleEnabled = ref(false)
+const requestedPath = new URLSearchParams(location.search).get('next') || ''
+const returnPath = /^\/(?:games\/[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(requestedPath) ? requestedPath : ''
 const googleErrors = new Map([
   ['unavailable', 'Google 登录尚未配置。'],
   ['expired', '这次 Google 登录已失效，请重新开始。'],
@@ -27,7 +29,10 @@ function navigate(path, replace = false) {
 
 function selectMode(nextMode, replace = false) {
   mode.value = nextMode
-  navigate(`/${nextMode}`, replace)
+  const path = `/${nextMode}${returnPath ? '?' + new URLSearchParams({ next: returnPath }) : ''}`
+  if (location.pathname + location.search !== path) {
+    history[replace ? 'replaceState' : 'pushState'](null, '', path)
+  }
   password.value = ''
   showPassword.value = false
   error.value = ''
@@ -39,7 +44,8 @@ async function restore() {
   error.value = ''
   try {
     user.value = await currentUser()
-    navigate('/create', true)
+    if (returnPath) location.replace(returnPath)
+    else navigate('/create', true)
   } catch (failure) {
     user.value = null
     if (failure.status !== 401) error.value = failure.message
@@ -83,7 +89,8 @@ async function submit() {
       user.value = await login(credentials)
       password.value = ''
       showPassword.value = false
-      navigate('/create', true)
+      if (returnPath) location.replace(returnPath)
+      else navigate('/create', true)
     }
   } catch (failure) {
     error.value = failure.message
@@ -112,7 +119,7 @@ async function signOut() {
 <template>
   <div class="shell">
     <header class="topbar">
-      <a class="brand" href="/" aria-label="星游工坊账号首页">
+      <a class="brand" href="/" aria-label="星游工坊发现页">
         <span class="brand-mark" aria-hidden="true">✦</span>
         <span>星游工坊<span class="brand-english">STARPLAY STUDIO</span></span>
       </a>
