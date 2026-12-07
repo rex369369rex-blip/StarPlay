@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Query, Response
 
 from ..services import feed
 from ..services.exceptions import ServiceError
@@ -12,7 +12,7 @@ router = APIRouter()
 
 @router.get("/api/feed/hot", name="list_hot_games")
 def get_hot_feed(
-    response: Response, user_id: Viewer,
+    response: Response, user_id: Viewer, background_tasks: BackgroundTasks,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     as_of: Annotated[str | None, Query(pattern=r"^[0-9]{1,12}-[0-9a-f]{32}$")] = None,
     offset: GameListOffset = 0,
@@ -29,4 +29,4 @@ def get_hot_feed(
         raise ServiceError(422, "无效的热榜分页参数。")
 
     response.headers["Cache-Control"] = "no-store"
-    return feed.get_hot_feed(user_id, limit, as_of, offset, before)
+    return feed.get_hot_feed(user_id, limit, as_of, offset, before, background_tasks)

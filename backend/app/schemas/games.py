@@ -1,7 +1,29 @@
+from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class GameMetadata(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    slug: str
+    title: str
+    author: str
+    description: str
+    cover_url: str
+    tags: list[str]
+    published_at: datetime | None
+
+    @field_validator("published_at")
+    @classmethod
+    def use_utc(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
 
 class GameOperationRequest(BaseModel):
