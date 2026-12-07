@@ -9,7 +9,8 @@ QUEUE = "game.interactions"
 
 
 @contextmanager
-def game_channel():
+def open_game_queue_channel():
+    """建立 RabbitMQ 通道并声明持久化互动队列。"""
     connection = pika.BlockingConnection(pika.ConnectionParameters(
         host=os.getenv("RABBITMQ_HOST", "rabbitmq"),
         port=int(os.getenv("RABBITMQ_PORT", "5672")),
@@ -31,8 +32,9 @@ def game_channel():
             connection.close()
 
 
-def publish_interaction(event):
-    with game_channel() as channel:
+def publish_game_interaction(event: dict) -> None:
+    """发送持久化消息并等待 RabbitMQ 的发布确认。"""
+    with open_game_queue_channel() as channel:
         channel.confirm_delivery()
         channel.basic_publish(
             exchange="", routing_key=QUEUE, mandatory=True,

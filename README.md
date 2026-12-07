@@ -8,6 +8,10 @@
 
 浏览器通过同源代理访问 FastAPI。HTTPS 入口需要将 `AUTH_ORIGIN` 设为对应的 `https://` 源，服务会为刷新 Cookie 加上 `Secure`。
 
+## 后端本地 Python 环境
+
+安装 uv 后，在项目根目录运行 `uv sync --project backend --locked`，即可用 Python 3.12 创建 `backend/.venv` 并安装锁定的依赖。运行 `uv run --project backend python --version` 检查解释器。启动完整服务仍使用 Docker Compose。
+
 ## Home 与作品详情
 
 首次启动时，FastAPI 在 MySQL 写入《图书馆夜巡》和《星港快递》的作品元数据。封面由前端静态服务提供。访客可浏览、搜索和按标签筛选作品，打开详情后可查看封面、简介、发布时间和评论。详情页显示「暂未开放游玩」。

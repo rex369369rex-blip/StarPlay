@@ -13,7 +13,7 @@ Vue 通过同源的 Nginx 代理调用 FastAPI。MySQL 持久化账号和外部�
 | `users` | `id CHAR(36)` 为 UUID 主键。规范化后的 `email VARCHAR(254)` 唯一且必填。`password_hash VARCHAR(255)` 可空。 | 管理本站账号。密码注册保存 Argon2id 哈希，Google 首次创建的账号密码字段为 `NULL`。 |
 | `external_identities` | `provider VARCHAR(32)` 与 `subject VARCHAR(255)` 为联合主键。`user_id CHAR(36)` 外键指向 `users.id`，级联删除。另有 `UNIQUE(provider, user_id)`。 | 将外部身份绑定到本站账号。Google 使用 `provider='google'` 和 ID Token 中的 `sub`。同一账号在每个提供方最多绑定一个身份。 |
 
-FastAPI 启动时初始化两张表。已有数据库若仍要求 `password_hash NOT NULL`，启动时将该列改为可空，已有密码哈希继续用于登录。[账号表](../backend/app/users.sql) · [外部身份表](../backend/app/external_identities.sql) · [启动逻辑](../backend/app/main.py)
+FastAPI 启动时初始化两张表。已有数据库若仍要求 `password_hash NOT NULL`，启动时将该列改为可空，已有密码哈希继续用于登录。[账号表](../backend/app/repositories/sql/users.sql) · [外部身份表](../backend/app/repositories/sql/external_identities.sql) · [初始化逻辑](../backend/app/repositories/database_init.py)
 
 | Redis 键 | 存储内容 | 有效期 |
 | --- | --- | --- |

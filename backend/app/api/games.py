@@ -1,0 +1,56 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Path, Query, Response
+
+from ..schemas.games import GameCommentRequest, GameLikeRequest
+from ..services import games
+from ..utils.auth import get_current_user_id, get_optional_user_id, require_same_origin
+
+
+router = APIRouter()
+GameSlug = Annotated[str, Path(max_length=80, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")]
+GameUser = Annotated[str, Depends(get_current_user_id)]
+Viewer = Annotated[str | None, Depends(get_optional_user_id)]
+
+
+@router.get("/api/games", name="list_games")
+def get_game_list(response: Response, user_id: Viewer):
+    """列出公开作品，附带当前访客的点赞状态。"""
+    response.headers["Cache-Control"] = "no-store"
+    return games.get_game_list(user_id)
+
+
+@router.get("/api/games/{slug}", name="read_game")
+def get_game_detail(slug: GameSlug, response: Response, user_id: Viewer):
+    """读取指定作品的公开详情。"""
+    response.headers["Cache-Control"] = "no-store"
+    return games.get_game_detail(slug, user_id)
+
+
+@router.get("/api/games/{slug}/comments", name="read_comments")
+def get_game_comment_list(slug: GameSlug, response: Response, before: Annotated[
+    int | None, Query(ge=1, le=18446744073709551615)
+] = None):
+    """读取公开评论，可用 before 获取更早的评论。"""
+    response.headers["Cache-Control"] = "no-store"
+    return games.get_game_comment_list(slug, before)
+
+
+@router.put("/api/games/{slug}/like", status_code=202, dependencies=[Depends(require_same_origin)], name="set_game_like")
+def update_game_like(slug: GameSlug, body: GameLikeRequest, user_id: GameUser):
+    """提交设置或取消点赞的异步命令。"""
+    return games.submit_game_interaction(slug, user_id, str(body.id), "like", liked=body.liked)
+
+
+@router.post("/api/games/{slug}/comments", status_code=202, dependencies=[Depends(require_same_origin)])
+def add_game_comment(slug: GameSlug, body: GameCommentRequest, user_id: GameUser):
+    """提交发表评论的异步命令。"""
+    return games.submit_game_comment(slug, user_id, str(body.id), body.content)
+
+
+@router.get("/api/game-interactions/{interaction_id}", name="read_interaction")
+def get_game_interaction_status(interaction_id: UUID, response: Response, user_id: GameUser):
+    """读取当前账号提交的互动状态。"""
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": str(interaction_id), "status": games.get_game_interaction_status(user_id, str(interaction_id))}
