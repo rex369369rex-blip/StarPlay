@@ -15,9 +15,30 @@ export async function gameRequest(path, { authenticated = false, method = 'GET',
   }
   const data = await response.json().catch(() => null)
   if (!response.ok || !data) {
-    throw Object.assign(new Error(data?.detail || '作品服务暂时不可用，请稍后重试。'), { status: response.status })
+    const detail = typeof data?.detail === 'string' ? data.detail : '作品服务暂时不可用，请稍后重试。'
+    throw Object.assign(new Error(detail), { status: response.status })
   }
   return data
+}
+
+export function listGames(params, authenticated) {
+  return gameRequest('games?' + new URLSearchParams(params), { authenticated })
+}
+
+export function listHotGames(params, authenticated) {
+  return gameRequest('feed/hot?' + new URLSearchParams(params), { authenticated })
+}
+
+export function listFavorites(limit, offset) {
+  return gameRequest('me/favorites?' + new URLSearchParams({ limit, offset }), { authenticated: true })
+}
+
+export function setFavorite(slug, favorited) {
+  return gameRequest(`games/${slug}/favorite`, { authenticated: true, method: 'PUT', body: { favorited } })
+}
+
+export function recordPlay(slug, id) {
+  return gameRequest(`games/${slug}/plays`, { method: 'POST', body: { id } })
 }
 
 export async function submitInteraction(path, method, body) {

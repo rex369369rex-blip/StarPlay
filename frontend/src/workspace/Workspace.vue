@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { currentUser, logout } from '../auth'
-import { gameRequest } from '../games'
+import { gameRequest, listFavorites, listGames, listHotGames } from '../games'
 import AuthDialog from './AuthDialog.vue'
 import Feed from './Feed.vue'
 import GameTile from './GameTile.vue'
@@ -16,9 +16,9 @@ const page = ({ '/': 'home', '/search': 'search', '/profile': 'profile', '/creat
   (authMode ? 'home' : 'missing')
 const author = page === 'profile' ? query.get('author') : null
 const requested = query.get('next') || ''
-const safeReturn = /^\/(?:search(?:\?all=games)?|profile|create|feed(?:\?game=[a-z0-9]+(?:-[a-z0-9]+)*)?|games\/[a-z0-9]+(?:-[a-z0-9]+)*)?$/
+const safeReturn = /^\/(?:search(?:\?all=(?:games|hot))?|profile(?:\?tab=favorites)?|create|feed(?:\?game=[a-z0-9]+(?:-[a-z0-9]+)*)?|games\/[a-z0-9]+(?:-[a-z0-9]+)*)?$/
 const next = safeReturn.test(requested) ? requested : ''
-const loginUrl = '/login?' + new URLSearchParams({ next: page === 'feed' ? location.pathname + location.search : path })
+const loginUrl = '/login?' + new URLSearchParams({ next: safeReturn.test(path + location.search) ? path + location.search : path })
 const oauthErrors = {
   unavailable: 'Google 登录尚未配置。',
   expired: '这次 Google 登录已失效，请重新开始。',
@@ -28,6 +28,8 @@ const oauthErrors = {
 }
 const authError = oauthErrors[query.get('oauth')] || ''
 const games = ref([])
+const hotGames = ref([])
+const hotError = ref('')
 const user = ref(null)
 const checking = ref(true)
 const accountError = ref('')
@@ -35,11 +37,24 @@ const loading = ref(page !== 'create' && page !== 'missing')
 const catalogError = ref('')
 const search = ref('')
 const tag = ref('')
+const results = ref([])
+const resultsLoading = ref(false)
+const resultsError = ref('')
+const moreResults = ref(false)
+const hotPage = ref(null)
+const favorites = ref([])
+const favoritesLoading = ref(false)
+const favoritesError = ref('')
+const moreFavorites = ref(false)
+const limit = 20
+let searchVersion = 0
 const sort = ref('popular')
 const signingOut = ref(false)
 const idea = ref('')
 const ideaIndex = ref(0)
 const allResults = query.get('all') === 'games'
+const hotResults = query.get('all') === 'hot'
+const showFavorites = page === 'profile' && !author && query.get('tab') === 'favorites'
 const inspirations = [
   '驾驶能切换轨道的列车，在漂浮岛之间寻找失落的星图。',
   '在午夜图书馆调查会移动的书架，赶在天亮前解开谜题。',
@@ -48,17 +63,12 @@ const inspirations = [
 
 const popular = computed(() => [...games.value].sort((a, b) => b.like_count - a.like_count))
 const shelves = computed(() => [
-  { title: '为你推荐', items: games.value },
-  { title: '发现更多', items: [...games.value].reverse() },
-  { title: '玩家精选', items: popular.value },
+  { title: '为你推荐', items: games.value, href: '/search?all=games' },
+  { title: '发现更多', items: [...games.value].reverse(), href: '/search?all=games' },
+  { title: '热榜', items: hotGames.value, href: '/search?all=hot', error: hotError.value },
 ])
 const tags = computed(() => [...new Set(games.value.flatMap(game => game.tags))])
-const results = computed(() => {
-  const value = search.value.trim().toLocaleLowerCase()
-  return games.value.filter(game => (!tag.value || game.tags.includes(tag.value)) &&
-    [game.title, game.author, game.description, ...game.tags].some(text => text.toLocaleLowerCase().includes(value)))
-})
-const showResults = computed(() => allResults || Boolean(search.value.trim()) || Boolean(tag.value))
+const showResults = computed(() => hotResults || allResults || Boolean(search.value.trim()) || Boolean(tag.value))
 const profileName = computed(() => author || user.value?.email || '')
 const profileGames = computed(() => {
   const source = sort.value === 'popular' ? popular.value : games.value
@@ -78,6 +88,77 @@ async function loadGames() {
   }
 }
 
+async function loadHotShelf() {
+  hotError.value = ''
+  try {
+    const data = await listHotGames({ limit }, Boolean(user.value))
+    hotGames.value = data.items
+  } catch (error) {
+    hotError.value = error.message
+  }
+}
+
+async function loadSearch(append = false) {
+  const version = ++searchVersion
+  resultsLoading.value = true
+  resultsError.value = ''
+  if (!append) {
+    moreResults.value = false
+    hotPage.value = null
+    results.value = []
+  }
+  try {
+    let items
+    if (hotResults) {
+      const previous = hotPage.value
+      const cursor = previous?.as_of ? { as_of: previous.as_of, offset: previous.next_offset } : previous?.next_cursor
+      const data = await listHotGames({ limit, ...cursor }, Boolean(user.value))
+      if (version !== searchVersion) return
+      hotPage.value = data
+      moreResults.value = data.has_more
+      items = data.items
+    } else {
+      const params = { limit, offset: append ? results.value.length : 0 }
+      if (search.value.trim()) params.q = search.value.trim()
+      if (tag.value) params.tag = tag.value
+      items = await listGames(params, Boolean(user.value))
+      if (version !== searchVersion) return
+      moreResults.value = items.length === limit
+    }
+    results.value = append ? [...results.value, ...items] : items
+  } catch (error) {
+    if (version === searchVersion) {
+      resultsError.value = error.message
+      if (hotResults && error.status === 410) moreResults.value = false
+    }
+  } finally {
+    if (version === searchVersion) resultsLoading.value = false
+  }
+}
+
+watch([search, tag, checking], (_, __, onCleanup) => {
+  if (page !== 'search' || checking.value) return
+  searchVersion += 1
+  resultsLoading.value = showResults.value
+  if (!showResults.value) return
+  const timer = window.setTimeout(() => void loadSearch(), hotResults ? 0 : 200)
+  onCleanup(() => window.clearTimeout(timer))
+})
+
+async function loadFavorites(append = false) {
+  favoritesLoading.value = true
+  favoritesError.value = ''
+  try {
+    const items = await listFavorites(limit, append ? favorites.value.length : 0)
+    favorites.value = append ? [...favorites.value, ...items] : items
+    moreFavorites.value = items.length === limit
+  } catch (error) {
+    favoritesError.value = error.message
+  } finally {
+    favoritesLoading.value = false
+  }
+}
+
 onMounted(async () => {
   try {
     user.value = await currentUser()
@@ -94,7 +175,9 @@ onMounted(async () => {
     location.replace(loginUrl)
     return
   }
-  if (loading.value) await loadGames()
+  if (page === 'home' || page === 'search') void loadHotShelf()
+  if (showFavorites && user.value) await loadFavorites()
+  if (loading.value && !showFavorites) await loadGames()
 })
 
 async function signOut() {
@@ -139,8 +222,11 @@ document.title = (authMode === 'login' ? '登录' : authMode === 'register' ? '�
       </div>
       <p v-else-if="!games.length" class="data-state">暂无已发布作品。</p>
       <section v-for="(shelf, index) in shelves" :key="shelf.title" class="catalog-shelf" :class="{ featured: index === 0 }">
-        <header><h2>{{ shelf.title }}</h2><a href="/search?all=games">查看全部</a></header>
-        <div class="shelf-items">
+        <header><h2>{{ shelf.title }}</h2><a :href="shelf.href">查看全部</a></header>
+        <div v-if="shelf.error" class="data-state">
+          <p role="alert">{{ shelf.error }}</p><button class="pill" type="button" @click="loadHotShelf">重试热榜</button>
+        </div>
+        <div v-else class="shelf-items">
           <GameTile v-for="(item, itemIndex) in shelf.items" :key="item.slug" :game="item"
             :eager="itemIndex < (index === 0 ? 8 : 11)" byline />
         </div>
@@ -149,25 +235,24 @@ document.title = (authMode === 'login' ? '登录' : authMode === 'register' ? '�
     <template v-if="page === 'search'">
       <a class="search-shade" href="/" tabindex="-1" aria-hidden="true"></a>
       <aside class="search-drawer" aria-labelledby="search-title" @keydown.esc="closeSearch">
-        <header><h1 id="search-title">搜索</h1><a class="circle-button" href="/" aria-label="关闭搜索"><Icon name="close" /></a></header>
-        <label class="search-input"><Icon name="search" />
-          <input v-model="search" type="search" aria-label="搜索游戏" placeholder="发现游戏" />
+        <header><h1 id="search-title">{{ hotResults ? '热榜' : '搜索' }}</h1><a class="circle-button" href="/" aria-label="关闭搜索"><Icon name="close" /></a></header>
+        <label v-if="!hotResults" class="search-input"><Icon name="search" />
+          <input v-model="search" type="search" maxlength="100" aria-label="搜索游戏" placeholder="发现游戏" />
         </label>
         <div v-if="showResults" class="search-results">
-          <p v-if="loading" role="status">正在加载作品…</p>
-          <template v-else-if="catalogError">
-            <p role="alert">{{ catalogError }}</p><button class="pill" type="button" @click="loadGames">重新加载</button>
+          <div v-if="!hotResults && tags.length" class="tag-list" aria-label="按标签筛选">
+            <button class="pill" type="button" :aria-pressed="!tag" @click="tag = ''">全部</button>
+            <button v-for="label in tags" :key="label" class="pill" type="button" :aria-pressed="tag === label" @click="tag = label">
+              {{ label }}
+            </button>
+          </div>
+          <GameTile v-for="item in results" :key="item.slug" :game="item" byline :heat="hotResults" />
+          <p v-if="resultsLoading || checking" role="status">正在加载作品…</p>
+          <template v-else-if="resultsError">
+            <p role="alert">{{ resultsError }}</p><button class="pill" type="button" @click="loadSearch()">重新加载</button>
           </template>
-          <template v-else>
-            <div v-if="tags.length" class="tag-list" aria-label="按标签筛选">
-              <button class="pill" type="button" :aria-pressed="!tag" @click="tag = ''">全部</button>
-              <button v-for="label in tags" :key="label" class="pill" type="button" :aria-pressed="tag === label" @click="tag = label">
-                {{ label }}
-              </button>
-            </div>
-            <GameTile v-for="item in results" :key="item.slug" :game="item" byline />
-            <p v-if="!results.length" role="status">暂无符合条件的作品。</p>
-          </template>
+          <p v-else-if="!results.length" role="status">暂无符合条件的作品。</p>
+          <button v-else-if="moreResults" class="pill" type="button" @click="loadSearch(true)">加载更多</button>
         </div>
       </aside>
     </template>
@@ -199,7 +284,7 @@ document.title = (authMode === 'login' ? '登录' : authMode === 'register' ? '�
             <div class="creator-avatar" aria-hidden="true">{{ profileName.slice(0, 1).toUpperCase() }}</div>
             <div class="creator-description">
               <h1 id="profile-title">{{ author ? '@' : '' }}{{ profileName }}</h1>
-              <p v-if="!loading && !catalogError">{{ profileGames.length }} 款作品</p>
+              <p v-if="!showFavorites && !loading && !catalogError">{{ profileGames.length }} 款作品</p>
               <p v-if="accountError" role="status">{{ accountError }}</p>
             </div>
             <div class="creator-buttons">
@@ -211,12 +296,27 @@ document.title = (authMode === 'login' ? '登录' : authMode === 'register' ? '�
         </section>
         <section class="creator-games">
           <header>
-            <h2>游戏</h2>
-            <select v-model="sort" aria-label="游戏排序">
+            <h2>{{ showFavorites ? '我的收藏' : '游戏' }}</h2>
+            <a v-if="!author" class="pill" :href="showFavorites ? '/profile' : '/profile?tab=favorites'">
+              {{ showFavorites ? '我的游戏' : '我的收藏' }}
+            </a>
+            <select v-if="!showFavorites" v-model="sort" aria-label="游戏排序">
               <option value="popular">热门</option><option value="newest">最新</option>
             </select>
           </header>
-          <p v-if="loading" class="data-state" role="status">正在加载作品…</p>
+          <template v-if="showFavorites">
+            <div v-if="favorites.length" class="creator-grid">
+              <GameTile v-for="item in favorites" :key="item.slug" :game="item" count />
+            </div>
+            <p v-if="favoritesLoading" class="data-state" role="status">正在加载收藏…</p>
+            <div v-else-if="favoritesError" class="data-state">
+              <p role="alert">{{ favoritesError }}</p>
+              <button class="pill" type="button" @click="loadFavorites(Boolean(favorites.length))">重新加载</button>
+            </div>
+            <p v-else-if="!favorites.length" class="data-state">暂无收藏。</p>
+            <button v-else-if="moreFavorites" class="pill" type="button" @click="loadFavorites(true)">加载更多收藏</button>
+          </template>
+          <p v-else-if="loading" class="data-state" role="status">正在加载作品…</p>
           <div v-else-if="catalogError" class="data-state">
             <p role="alert">{{ catalogError }}</p><button class="pill" type="button" @click="loadGames">重新加载</button>
           </div>

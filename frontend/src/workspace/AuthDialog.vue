@@ -16,6 +16,7 @@ const google = ref(false)
 const registration = computed(() => stage.value === 'register')
 const perks = ['获取个性化游戏推荐', '随时找到喜欢的游戏', '拥有专属个人主页', '创作自己的游戏']
 const intro = computed(() => stage.value === 'intro')
+const closeUrl = computed(() => props.next === '/create' || props.next?.startsWith('/profile') ? '/' : props.next || '/')
 
 onMounted(() => {
   panel.value.showModal()
@@ -23,7 +24,7 @@ onMounted(() => {
 })
 
 function closeDialog() {
-  location.replace(props.next === '/profile' || props.next === '/create' ? '/' : props.next || '/')
+  location.replace(closeUrl.value)
 }
 
 function changeStage(value) {
@@ -59,7 +60,7 @@ async function submit() {
 
 <template>
   <dialog ref="panel" class="account-dialog" aria-labelledby="account-title" @cancel.prevent="closeDialog">
-    <a class="circle-button modal-close" :href="next === '/profile' || next === '/create' ? '/' : next || '/'" aria-label="关闭">
+    <a class="circle-button modal-close" :href="closeUrl" aria-label="关闭">
       <Icon name="close" />
     </a>
     <Icon name="star" class="account-star" />
