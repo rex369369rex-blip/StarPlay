@@ -66,13 +66,13 @@ def get_game_comment_list(slug: GameSlug, response: Response, before: Annotated[
 
 @router.put("/api/games/{slug}/like", status_code=202, dependencies=[Depends(require_same_origin)], name="set_game_like")
 def update_game_like(slug: GameSlug, body: GameLikeRequest, user_id: GameUser):
-    """提交设置或取消点赞的异步命令。"""
+    """提交设置或取消点赞，队列不可用时即时处理。"""
     return games.submit_game_interaction(slug, user_id, str(body.id), "like", liked=body.liked)
 
 
 @router.post("/api/games/{slug}/comments", status_code=202, dependencies=[Depends(require_same_origin)])
 def add_game_comment(slug: GameSlug, body: GameCommentRequest, user_id: GameUser):
-    """提交发表评论的异步命令。"""
+    """提交发表评论，队列不可用时即时处理。"""
     return games.submit_game_comment(slug, user_id, str(body.id), body.content)
 
 

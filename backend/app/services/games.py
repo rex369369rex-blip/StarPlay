@@ -1,3 +1,4 @@
+import logging
 from datetime import timezone
 
 import pika
@@ -10,6 +11,7 @@ from .exceptions import ServiceError
 
 
 COMMENT_PAGE_SIZE = 20
+logger = logging.getLogger(__name__)
 
 
 def build_game_detail(game: Game, like_count: int, liked: bool, favorited: bool) -> dict:
@@ -85,19 +87,23 @@ def get_game_comment_list(slug: str, before: int | None) -> dict:
 
 
 def get_game_interaction_status(user_id: str, interaction_id: str) -> str:
-    """在 Worker 记录结果前报告 pending。"""
+    """在 MySQL 记录结果前报告 pending。"""
     return games.get_game_interaction_status(user_id, interaction_id) or "pending"
 
 
 def submit_game_interaction(slug: str, user_id: str, interaction_id: str, kind: str, **payload) -> dict:
-    """校验作品可见性，并等待 RabbitMQ 确认接收尚待处理的操作。"""
+    """优先投递互动，RabbitMQ 不可用时使用同一事务直接处理。"""
     get_game_detail(slug)
     status = get_game_interaction_status(user_id, interaction_id)
     if status == "pending":
+        event = {"id": interaction_id, "user_id": user_id, "slug": slug, "kind": kind, **payload}
         try:
-            publish_game_interaction({"id": interaction_id, "user_id": user_id, "slug": slug, "kind": kind, **payload})
-        except (pika.exceptions.AMQPError, OSError):
-            raise ServiceError(503, "暂时无法确认提交，请重试。") from None
+            publish_game_interaction(event)
+        except (pika.exceptions.AMQPError, OSError) as error:
+            logger.warning("Interaction %s falling back to MySQL: %s", interaction_id, error)
+            # The transaction also stores cumulative heat. The same broker carries rolling heat events.
+            games.save_game_interaction(event)
+            status = get_game_interaction_status(user_id, interaction_id)
     return {"id": interaction_id, "status": status}
 
 
