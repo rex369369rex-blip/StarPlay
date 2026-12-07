@@ -84,6 +84,14 @@ label { margin: 0 0 8px; font-size: 13px; font-weight: 700; }
 }
 .primary:hover:not(:disabled) { background: #ffad76; }
 .primary span { margin-left: 5px; }
+.google-entry { display: grid; gap: 13px; margin-top: 18px; }
+.method-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
+.method-divider::before, .method-divider::after { content: ''; height: 1px; flex: 1; background: var(--line); }
+.google-button {
+  display: grid; place-items: center; min-height: 46px; padding: 9px 16px;
+  border: 1px solid #ddd5df; border-radius: 10px; color: inherit; font-size: 14px; font-weight: 650;
+}
+.google-button:hover { background: #f8f3f3; border-color: #c8bacb; }
 .account-icon { color: #a34d29; font-size: 41px; margin-bottom: 10px; }
 .account-email { overflow-wrap: anywhere; padding: 14px; background: #fcf9fa; border: 1px solid var(--line); border-radius: 10px; }
 

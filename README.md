@@ -21,3 +21,12 @@
 JWT 有效期为 15 分钟，页面仅在内存保存 JWT。Redis 以 `auth:session:<sid>` 为键保存 `user_id` 和 `refresh_token_hash`，会话自登录起 7 天到期，刷新保留剩余 TTL。FastAPI 启动时初始化 MySQL 用户表，密码使用 Argon2id 哈希。
 
 服务运行后可执行 `python backend/tests/auth_smoke.py`，验证注册、重复邮箱、登录、并发刷新和会话撤销。API 文档见 [OpenAPI](http://localhost:8080/api/docs)。
+
+## 启用 Google 登录
+
+1. 在 Google Cloud 选择项目，在 Google Auth Platform 填写 Branding 中的应用名和联系邮箱。个人 Gmail 测试选择 External。在 Audience 的 Testing 页面可将测试邮箱加入 Test users。
+2. 在 Clients 新建 **Web application** 客户端，将 `http://localhost:8080/api/auth/google/callback` 加入 **Authorized redirect URIs**。回调地址必须与 `AUTH_ORIGIN` 加 `/api/auth/google/callback` 完全一致。[Google OpenID Connect 指南](https://developers.google.com/identity/openid-connect/openid-connect)
+3. 将客户端的 ID 和密钥填入本地 `.env` 中的 `GOOGLE_CLIENT_ID` 和 `GOOGLE_CLIENT_SECRET`，然后执行 `docker compose up --build -d`。两项均已配置时，登录注册页会显示「使用 Google 继续」。
+4. 使用一个尚未在本站注册的邮箱完成首次 Google 登录。退出后用同一 Google 账号再登录，确认进入同一账号。若该邮箱已有密码账号，页面会提示使用原方式登录。
+
+FastAPI 用一次性 `state` 确认回调来自本次登录，用 PKCE 保护授权码，再验证 Google ID Token 的签名、签发者、受众、有效期、`nonce` 和邮箱验证状态。MySQL 的 `external_identities` 用 `(provider, subject)` 将 Google 的 `sub` 映射到本站用户。回调建立本站 Redis 会话并设置 Refresh Cookie，页面通过已有刷新接口取得本站 JWT。

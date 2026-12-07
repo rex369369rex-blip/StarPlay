@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { currentUser, login, logout, register } from './auth'
+import { authProviders, currentUser, login, logout, register } from './auth'
 
 const mode = ref(location.pathname === '/register' ? 'register' : 'login')
 const isRegister = computed(() => mode.value === 'register')
@@ -12,6 +12,14 @@ const checking = ref(true)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+const googleEnabled = ref(false)
+const googleErrors = new Map([
+  ['unavailable', 'Google 登录尚未配置。'],
+  ['expired', '这次 Google 登录已失效，请重新开始。'],
+  ['cancelled', 'Google 登录已取消。'],
+  ['failed', '暂时无法验证 Google 账号，请稍后重试。'],
+  ['email_in_use', '此邮箱已有账号，请使用原来的方式登录。'],
+])
 
 function navigate(path, replace = false) {
   if (location.pathname !== path) history[replace ? 'replaceState' : 'pushState'](null, '', path)
@@ -50,7 +58,12 @@ function onPopState() {
 }
 
 onMounted(() => {
-  void restore()
+  const googleError = googleErrors.get(new URLSearchParams(location.search).get('oauth'))
+  if (googleError) history.replaceState(null, '', location.pathname)
+  void restore().then(() => {
+    if (googleError && !user.value && !error.value) error.value = googleError
+  })
+  void authProviders().then(({ google }) => { googleEnabled.value = google }).catch(() => {})
   window.addEventListener('popstate', onPopState)
 })
 onUnmounted(() => window.removeEventListener('popstate', onPopState))
@@ -159,6 +172,10 @@ async function signOut() {
               {{ busy ? '正在提交…' : isRegister ? '创建账号' : '登录' }} <span aria-hidden="true">→</span>
             </button>
           </form>
+          <div v-if="googleEnabled" class="google-entry">
+            <span class="method-divider">或</span>
+            <a class="google-button" href="/api/auth/google/start">使用 Google 继续</a>
+          </div>
         </div>
       </section>
     </main>

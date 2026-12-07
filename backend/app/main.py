@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -14,11 +15,13 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 from redis import Redis
 from redis.exceptions import RedisError
+
+from .google import CALLBACK_PATH, FLOW_COOKIE, FLOW_SECONDS, JWKS_URL, GoogleLogin, GoogleLoginError
 
 
 ACCESS_MINUTES = 15
@@ -71,6 +74,10 @@ async def lifespan(app: FastAPI):
     app.state.jwt_secret = secret
     app.state.origin = os.environ["AUTH_ORIGIN"].rstrip("/")
     app.state.secure_cookie = app.state.origin.startswith("https://")
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+    app.state.google = GoogleLogin(client_id, client_secret, app.state.origin) if client_id and client_secret else None
+    app.state.google_jwks = jwt.PyJWKClient(JWKS_URL, timeout=8)
     app.state.redis = Redis.from_url(
         os.environ["REDIS_URL"], decode_responses=True,
         socket_connect_timeout=5, socket_timeout=5,
@@ -78,7 +85,14 @@ async def lifespan(app: FastAPI):
     try:
         app.state.redis.ping()
         with mysql() as connection, connection.cursor() as cursor:
-            cursor.execute(Path(__file__).with_name("users.sql").read_text(encoding="utf-8"))
+            for schema in ("users.sql", "external_identities.sql"):
+                cursor.execute(Path(__file__).with_name(schema).read_text(encoding="utf-8"))
+            cursor.execute("""
+                SELECT IS_NULLABLE FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'password_hash'
+            """)
+            if cursor.fetchone()["IS_NULLABLE"] == "NO":
+                cursor.execute("ALTER TABLE users MODIFY password_hash VARCHAR(255) CHARACTER SET ascii NULL")
         yield
     finally:
         app.state.redis.close()
@@ -149,6 +163,22 @@ def cookie_options(request: Request):
             "secure": request.app.state.secure_cookie, "samesite": "strict"}
 
 
+def set_refresh_cookie(request: Request, response: Response, sid: str, secret: str, max_age: int):
+    response.set_cookie(COOKIE, f"{sid}.{secret}", max_age=max_age, **cookie_options(request))
+    response.headers["Cache-Control"] = "no-store"
+
+
+def start_session(request: Request, user_id: str):
+    sid = secrets.token_urlsafe(32)
+    secret = secrets.token_urlsafe(32)
+    key = session_key(sid)
+    with request.app.state.redis.pipeline(transaction=True) as pipe:
+        pipe.hset(key, mapping={"user_id": user_id, "refresh_token_hash": digest(secret)})
+        pipe.expire(key, SESSION_SECONDS)
+        pipe.execute()
+    return sid, secret
+
+
 def issue_tokens(request: Request, response: Response, user_id: str, sid: str,
                  secret: str, max_age: int):
     now = datetime.now(timezone.utc)
@@ -158,8 +188,7 @@ def issue_tokens(request: Request, response: Response, user_id: str, sid: str,
         request.app.state.jwt_secret,
         algorithm="HS256",
     )
-    response.set_cookie(COOKIE, f"{sid}.{secret}", max_age=max_age, **cookie_options(request))
-    response.headers["Cache-Control"] = "no-store"
+    set_refresh_cookie(request, response, sid, secret, max_age)
     return AccessToken(access_token=access_token)
 
 
@@ -209,21 +238,96 @@ def login(body: Credentials, request: Request, response: Response) -> AccessToke
     with mysql() as connection, connection.cursor() as cursor:
         cursor.execute("SELECT id, password_hash FROM users WHERE email = %s", (body.email.casefold(),))
         user = cursor.fetchone()
+    password_hash = user["password_hash"] if user else None
     try:
-        passwords.verify(user["password_hash"] if user else dummy_hash, body.password)
+        passwords.verify(password_hash or dummy_hash, body.password)
     except VerifyMismatchError:
         raise HTTPException(401, "邮箱或密码不正确。") from None
-    if not user:
+    if not password_hash:
         raise HTTPException(401, "邮箱或密码不正确。")
 
-    sid = secrets.token_urlsafe(32)
-    secret = secrets.token_urlsafe(32)
-    key = session_key(sid)
-    with request.app.state.redis.pipeline(transaction=True) as pipe:
-        pipe.hset(key, mapping={"user_id": user["id"], "refresh_token_hash": digest(secret)})
-        pipe.expire(key, SESSION_SECONDS)
-        pipe.execute()
+    sid, secret = start_session(request, user["id"])
     return issue_tokens(request, response, user["id"], sid, secret, SESSION_SECONDS)
+
+
+def google_user_id(subject: str, email: str):
+    with mysql() as connection, connection.cursor() as cursor:
+        find_identity = "SELECT user_id FROM external_identities WHERE provider='google' AND subject=%s"
+        cursor.execute(find_identity, (subject,))
+        identity = cursor.fetchone()
+        if identity:
+            return identity["user_id"]
+
+        user_id = str(uuid4())
+        connection.begin()
+        try:
+            cursor.execute("INSERT INTO users (id, email) VALUES (%s, %s)", (user_id, email))
+            cursor.execute("INSERT INTO external_identities (provider, subject, user_id) VALUES ('google', %s, %s)",
+                           (subject, user_id))
+            connection.commit()
+        except pymysql.IntegrityError as error:
+            connection.rollback()
+            if error.args[0] != 1062:
+                raise
+            cursor.execute(find_identity, (subject,))
+            identity = cursor.fetchone()
+            return identity["user_id"] if identity else None
+        return user_id
+
+
+def google_redirect(request: Request, path: str):
+    response = RedirectResponse(path, status_code=303, headers={
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+    })
+    response.delete_cookie(FLOW_COOKIE, path=CALLBACK_PATH, httponly=True, samesite="lax",
+                           secure=request.app.state.secure_cookie)
+    return response
+
+
+@app.get(f"{AUTH_PATH}/providers")
+def providers(request: Request):
+    return {"google": request.app.state.google is not None}
+
+
+@app.get(f"{AUTH_PATH}/google/start")
+def google_start(request: Request):
+    google = request.app.state.google
+    if google is None:
+        return google_redirect(request, "/login?oauth=unavailable")
+    state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
+    request.app.state.redis.setex(f"auth:google:{digest(state)}", FLOW_SECONDS, json.dumps([nonce, verifier]))
+    response = RedirectResponse(google.authorization_url(state, nonce, verifier), status_code=303,
+                                headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    response.set_cookie(FLOW_COOKIE, state, max_age=FLOW_SECONDS, path=CALLBACK_PATH,
+                        httponly=True, samesite="lax", secure=request.app.state.secure_cookie)
+    return response
+
+
+@app.get(CALLBACK_PATH)
+def google_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+    google = request.app.state.google
+    browser_state = request.cookies.get(FLOW_COOKIE, "")
+    if google is None or not TOKEN_PART.fullmatch(state) or not secrets.compare_digest(
+        state.encode("ascii"), browser_state.encode("utf-8")
+    ):
+        return google_redirect(request, "/login?oauth=expired")
+    flow = request.app.state.redis.getdel(f"auth:google:{digest(state)}")
+    if not flow:
+        return google_redirect(request, "/login?oauth=expired")
+    if error or not code:
+        return google_redirect(request, "/login?oauth=cancelled")
+    nonce, verifier = json.loads(flow)
+    try:
+        subject, email = google.verified_identity(code, nonce, verifier, request.app.state.google_jwks)
+    except GoogleLoginError:
+        return google_redirect(request, "/login?oauth=failed")
+    user_id = google_user_id(subject, email)
+    if user_id is None:
+        return google_redirect(request, "/login?oauth=email_in_use")
+    sid, secret = start_session(request, user_id)
+    response = google_redirect(request, "/create")
+    set_refresh_cookie(request, response, sid, secret, SESSION_SECONDS)
+    return response
 
 
 @app.get(f"{AUTH_PATH}/me")

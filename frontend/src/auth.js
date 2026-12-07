@@ -42,6 +42,8 @@ async function refresh() {
 
 export const register = (credentials) => request('register', 'POST', credentials)
 
+export const authProviders = () => request('providers')
+
 export const login = (credentials) => withSessionLock(async () => {
   const result = await request('login', 'POST', credentials)
   accessToken = result.access_token
