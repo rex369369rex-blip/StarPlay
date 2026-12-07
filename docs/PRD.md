@@ -14,17 +14,7 @@
 
 ### 1.1 核心用户旅程
 
-```mermaid
-flowchart LR
-    Visitor["未登录访客"] -->|浏览| Home["首页游戏流"]
-    Visitor -->|注册或登录| Creator["创作者账号"]
-    Creator -->|输入创意、上传素材| Task["Create 生成任务"]
-    Task -->|查看进度和结果| Preview["预览游戏"]
-    Preview -->|确认发布| Published["作品在首页可见"]
-    Published --> Home
-    Home -->|玩家点击游戏| Play["Play 页面"]
-    Play -->|动态加载远端文件| Start["开始游玩"]
-```
+![核心用户旅程。访客免登录游玩，创作者登录后生成、预览并发布游戏。](images/core-user-journey.png)
 
 - **玩家旅程**。未登录访客可直接浏览首页游戏流，点击已发布作品进入 Play。页面加载远端文件后，访客可立即操作游戏。
 - **创作者旅程**。访客注册或登录后进入 Create，输入创意并上传素材，查看生成任务的进度和结果。生成成功后可预览游戏，确认发布后，其他玩家可从首页进入 Play 游玩这件作品。
@@ -113,19 +103,7 @@ flowchart LR
 
 ## 6. 第一轮系统拆解
 
-```mermaid
-flowchart LR
-    A["Auth 和 Create"] --> B["异步生成任务"]
-    B --> C["Multi-Agent 编排"]
-    C --> D["游戏产物校验与入库"]
-    D --> E["对象存储"]
-    D --> F["创作者预览"]
-    E --> F
-    F --> G["创作者确认发布"]
-    G --> H["数据库发布记录"]
-    H --> I["Home 和 Play"]
-    E --> I
-```
+![系统拆解。异步任务生成并校验产物，对象存储为预览和游玩提供文件，发布记录供 Home 和 Play 读取。](images/system-overview.png)
 
 | 顺序 | 可独立演示的工作切片 | 完成信号 |
 | --- | --- | --- |
