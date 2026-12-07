@@ -1,11 +1,26 @@
 from time import time
 from uuid import uuid4
 
-from ..core.game_heat import MINUTE_SECONDS, bucket_key, get_heat_redis
+from ...core.game_heat import GameHeat
+from .client import get_heat_redis
 
 
+MINUTE_SECONDS = 60
+BUCKET_TTL = 2 * 60 * 60
 WINDOW_MINUTES = 60
 SNAPSHOT_TTL = 120
+
+# Use Redis time to avoid recreating a bucket after its retention period.
+RECORD_HEAT = """
+local expires = tonumber(ARGV[3])
+if tonumber(redis.call('TIME')[1]) >= expires or redis.call('EXISTS', KEYS[2]) == 1 then
+    return 0
+end
+redis.call('ZINCRBY', KEYS[1], ARGV[1], ARGV[2])
+redis.call('EXPIREAT', KEYS[1], expires)
+redis.call('SET', KEYS[2], '1', 'EXAT', expires)
+return 1
+"""
 
 CREATE_SNAPSHOT = """
 local existing = redis.call('GET', KEYS[1])
@@ -24,6 +39,19 @@ if redis.call('GET', KEYS[1]) ~= ARGV[1] then
 end
 return {1, redis.call('ZREVRANGE', KEYS[2], ARGV[2], ARGV[3], 'WITHSCORES')}
 """
+
+
+def bucket_key(minute: int) -> str:
+    return f"games:heat:minute:{minute}"
+
+
+def record_game_heat(event: GameHeat) -> None:
+    minute = int(event.occurred_at.timestamp()) // MINUTE_SECONDS
+    expires = (minute + 1) * MINUTE_SECONDS + BUCKET_TTL
+    get_heat_redis().eval(
+        RECORD_HEAT, 2, bucket_key(minute), f"games:heat:event:{event.operation}",
+        event.score, event.slug, expires,
+    )
 
 
 def snapshot_keys(minute: int) -> tuple[str, str]:

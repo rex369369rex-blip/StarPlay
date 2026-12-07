@@ -9,18 +9,18 @@ SQL_DIRECTORY = Path(__file__).with_name("sql")
 def initialize_database() -> None:
     """执行现有建表、旧版账号列升级和幂等示例数据初始化。"""
     with get_db_engine().connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
-        for schema in ("users.sql", "external_identities.sql"):
-            connection.exec_driver_sql((SQL_DIRECTORY / schema).read_text(encoding="utf-8"))
-        nullable = connection.exec_driver_sql("""
-            SELECT IS_NULLABLE FROM information_schema.COLUMNS
-            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'password_hash'
-        """).scalar_one()
-        if nullable == "NO":
-            connection.exec_driver_sql("ALTER TABLE users MODIFY password_hash VARCHAR(255) CHARACTER SET ascii NULL")
         lock = "CONCAT('starplay-games-', SHA1(DATABASE()))"
         if connection.exec_driver_sql(f"SELECT GET_LOCK({lock}, 30)").scalar_one() != 1:
-            raise RuntimeError("Could not acquire the game schema initialization lock")
+            raise RuntimeError("Could not acquire the database initialization lock")
         try:
+            for schema in ("users.sql", "external_identities.sql"):
+                connection.exec_driver_sql((SQL_DIRECTORY / schema).read_text(encoding="utf-8"))
+            nullable = connection.exec_driver_sql("""
+                SELECT IS_NULLABLE FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'password_hash'
+            """).scalar_one()
+            if nullable == "NO":
+                connection.exec_driver_sql("ALTER TABLE users MODIFY password_hash VARCHAR(255) CHARACTER SET ascii NULL")
             for statement in (SQL_DIRECTORY / "games.sql").read_text(encoding="utf-8").split(";"):
                 if statement.strip():
                     connection.exec_driver_sql(statement)

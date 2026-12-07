@@ -1,14 +1,13 @@
-import os
 from contextlib import asynccontextmanager
 
 import jwt
 from fastapi import FastAPI
-from redis import Redis
 
 from .api import feed, games, users
 from .core.auth_config import AuthSettings
 from .core.db_config import get_db_engine
 from .core.game_heat import get_heat_weights
+from .middleware.redis.client import create_session_redis
 from .repositories.database_init import initialize_database
 from .services.google_login import JWKS_URL, GoogleLogin
 from .utils.exception_handlers import register_exception_handlers
@@ -24,9 +23,7 @@ async def lifespan(app: FastAPI):
         if settings.google_client_id and settings.google_client_secret else None
     )
     app.state.google_jwks = jwt.PyJWKClient(JWKS_URL, timeout=8)
-    app.state.redis = Redis.from_url(
-        os.environ["REDIS_URL"], decode_responses=True, socket_connect_timeout=5, socket_timeout=5,
-    )
+    app.state.redis = create_session_redis()
     try:
         app.state.redis.ping()
         initialize_database()

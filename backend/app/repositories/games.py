@@ -110,7 +110,7 @@ def award_heat(
             cooldown.awarded_at = now
     score = get_heat_weights()[kind]
     game.popularity += score
-    return GameHeat(game.slug, operation, score, now.replace(tzinfo=timezone.utc))
+    return GameHeat(slug=game.slug, operation=operation, score=score, occurred_at=now.replace(tzinfo=timezone.utc))
 
 
 def save_game_play(slug: str, operation_id: str) -> tuple[int, GameHeat | None] | None:

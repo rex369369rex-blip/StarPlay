@@ -2,7 +2,8 @@ import logging
 
 from redis import RedisError
 
-from ..repositories import feed, games
+from ..middleware.redis import game_heat
+from ..repositories import games
 from .exceptions import ServiceError
 from .games import build_game_detail
 
@@ -17,7 +18,7 @@ def get_hot_feed(
     if before is not None:
         return get_cumulative_feed(viewer_id, limit, before)
     try:
-        snapshot = as_of or feed.get_current_snapshot()
+        snapshot = as_of or game_heat.get_current_snapshot()
         page = get_snapshot_page(viewer_id, limit, snapshot, offset)
     except RedisError:
         logger.exception("Failed to read game heat snapshot")
@@ -36,7 +37,7 @@ def get_snapshot_page(viewer_id: str | None, limit: int, as_of: str, offset: int
     position = offset
     size = limit + 1
     while True:
-        ranks = feed.read_snapshot(as_of, position, size)
+        ranks = game_heat.read_snapshot(as_of, position, size)
         if ranks is None:
             return None
         if not ranks:

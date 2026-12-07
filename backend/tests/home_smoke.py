@@ -12,9 +12,11 @@ from uuid import uuid4
 from sqlalchemy import update
 
 from app.core.db_config import get_db_engine
-from app.core.game_heat import bucket_key, get_heat_redis, get_heat_weights
+from app.core.game_heat import GameHeat, get_heat_weights
+from app.middleware.rabbitmq.game_heat import publish_game_heat
+from app.middleware.redis.client import get_heat_redis
+from app.middleware.redis.game_heat import bucket_key, snapshot_keys
 from app.models.games import Game, GameHeatCooldown
-from app.repositories.feed import snapshot_keys
 
 
 def call(path, *, method="GET", body=None, token=None, status=200, **params):
@@ -163,17 +165,34 @@ def main():
 
     # Only the isolated test instance may have its Redis command permissions changed.
     cache.execute_command("ACL", "SETUSER", "default", "-eval")
+    delayed_play = str(uuid4())
+    delayed_key = f"games:heat:event:play:{first}:{delayed_play}"
     try:
-        assert call(f"{first_path}/plays", method="POST", body={"id": str(uuid4())})["play_count"] == 2
+        assert call(f"{first_path}/plays", method="POST", body={"id": delayed_play})["play_count"] == 2
+        assert not cache.exists(delayed_key)
         fallback = call("feed/hot", limit=1)
         assert fallback["source"] == "cumulative"
         assert fallback["items"][0]["slug"] == first
         assert fallback["items"][0]["heat_score"] == expected + weights["play"]
         assert call("feed/hot", limit=1, **fallback["next_cursor"])["items"][0]["slug"] != first
+        # Give the running consumer a chance to encounter the denied Redis command.
+        sleep(0.5)
+        assert not cache.exists(delayed_key)
     finally:
         cache.execute_command("ACL", "SETUSER", "default", "+eval")
+    eventually(lambda: cache.exists(delayed_key))
     assert call(first_path)["play_count"] == 2
-    print("Home smoke passed: catalog, play races, favorites, interactions, cooldown, snapshots and Redis fallback")
+
+    occurred_at = datetime.now(timezone.utc) - timedelta(minutes=3)
+    original_bucket = bucket_key(int(occurred_at.timestamp()) // 60)
+    first_delivery = GameHeat(slug=second, operation=str(uuid4()), score=7, occurred_at=occurred_at)
+    following_delivery = GameHeat(slug=second, operation=str(uuid4()), score=2, occurred_at=occurred_at)
+    publish_game_heat(first_delivery)
+    publish_game_heat(first_delivery)
+    publish_game_heat(following_delivery)
+    eventually(lambda: cache.exists(f"games:heat:event:{following_delivery.operation}"))
+    assert cache.zscore(original_bucket, second) == 9
+    print("Home smoke passed: catalog, interactions, snapshots, heat recovery and duplicate delivery")
 
 
 if __name__ == "__main__":

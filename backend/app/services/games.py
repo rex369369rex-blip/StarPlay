@@ -2,8 +2,8 @@ from datetime import timezone
 
 import pika
 
-from ..core.game_queue import publish_game_interaction
-from ..core.game_heat import record_game_heat
+from ..middleware.rabbitmq.game_heat import publish_game_heat
+from ..middleware.rabbitmq.game_interactions import publish_game_interaction
 from ..models.games import Game
 from ..repositories import games
 from .exceptions import ServiceError
@@ -43,7 +43,7 @@ def record_play(slug: str, operation_id: str) -> dict:
     if result is None:
         raise ServiceError(404, "该作品不存在或暂未发布。")
     count, heat = result
-    record_game_heat(heat)
+    publish_game_heat(heat)
     return {"play_count": count}
 
 
@@ -52,7 +52,7 @@ def set_favorite(slug: str, user_id: str, favorited: bool) -> dict:
     if result is None:
         raise ServiceError(404, "该作品不存在或暂未发布。")
     state, heat = result
-    record_game_heat(heat)
+    publish_game_heat(heat)
     return {"favorited": state}
 
 
