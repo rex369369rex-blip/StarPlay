@@ -73,7 +73,7 @@ def complete_google_login(request: Request, state: str = "", code: str = "", err
         )
     except google_login.OAuthFlowError as failure:
         return redirect_google_login(request, f"/login?oauth={failure}")
-    response = redirect_google_login(request, "/create")
+    response = redirect_google_login(request, "/")
     set_refresh_cookie(request, response, users.create_user_session(app_state.redis, user_id))
     return response
 

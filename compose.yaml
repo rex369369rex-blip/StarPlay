@@ -1,4 +1,4 @@
-name: starplay-auth
+name: starplay
 
 x-mysql-client: &mysql-client
   MYSQL_HOST: mysql
@@ -120,6 +120,7 @@ services:
       retries: 15
 
   backend:
+    image: starplay
     build: ./backend
     environment:
       <<: [*mysql-client, *rabbitmq-client, *game-heat, *minio]

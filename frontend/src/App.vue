@@ -7,7 +7,6 @@ import MyWorks from './MyWorks.vue'
 
 const isProfile = location.pathname === '/profile'
 const isWorks = location.pathname === '/works'
-const memberDestination = isProfile ? '/profile' : isWorks ? '/works' : '/create'
 const mode = ref(location.pathname === '/register' ? 'register' : 'login')
 const isRegister = computed(() => mode.value === 'register')
 const user = ref(null)
@@ -19,8 +18,6 @@ const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 const googleEnabled = ref(false)
-const requestedPath = new URLSearchParams(location.search).get('next') || ''
-const returnPath = /^\/(?:ranking|favorites|profile|works|search|create(?:\?work=[0-9a-f-]{36})?|games\/[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(requestedPath) ? requestedPath : ''
 const googleErrors = new Map([
   ['unavailable', 'Google 登录尚未配置。'],
   ['expired', '这次 Google 登录已失效，请重新开始。'],
@@ -29,13 +26,9 @@ const googleErrors = new Map([
   ['email_in_use', '此邮箱已有账号，请使用原来的方式登录。'],
 ])
 
-function navigate(path, replace = false) {
-  if (location.pathname !== path) history[replace ? 'replaceState' : 'pushState'](null, '', path)
-}
-
 function selectMode(nextMode, replace = false) {
   mode.value = nextMode
-  const path = `/${nextMode}${returnPath ? '?' + new URLSearchParams({ next: returnPath }) : ''}`
+  const path = `/${nextMode}`
   if (location.pathname + location.search !== path) {
     history[replace ? 'replaceState' : 'pushState'](null, '', path)
   }
@@ -50,14 +43,13 @@ async function restore() {
   error.value = ''
   try {
     user.value = await currentUser()
-    if (returnPath) location.replace(returnPath)
-    else navigate(memberDestination, true)
+    if (location.pathname === '/login' || location.pathname === '/register') location.replace('/')
   } catch (failure) {
     user.value = null
     if (failure.status !== 401) error.value = failure.message
-    if (failure.status === 401 && (isProfile || isWorks || (location.pathname === '/create' && location.search))) {
-      location.replace('/login?' + new URLSearchParams({ next: location.pathname + location.search }))
-    } else if (location.pathname === '/create') navigate('/login', true)
+    if (failure.status === 401 && (isProfile || isWorks || location.pathname === '/create')) {
+      location.replace('/login')
+    }
   } finally {
     checking.value = false
   }
@@ -97,8 +89,7 @@ async function submit() {
       user.value = await login(credentials)
       password.value = ''
       showPassword.value = false
-      if (returnPath) location.replace(returnPath)
-      else navigate(memberDestination, true)
+      location.replace('/')
     }
   } catch (failure) {
     error.value = failure.message
@@ -158,7 +149,7 @@ async function signOut() {
       <div v-if="checking" class="panel-inner loading" role="status">正在检查登录状态…</div>
       <div v-else class="panel-inner">
         <h1 id="auth-title">{{ isRegister ? '创建你的账号' : '登录你的账号' }}</h1>
-        <p class="intro">{{ isRegister ? '使用邮箱注册星游工坊账号' : '登录后即可进入创作工坊' }}</p>
+        <p v-if="isRegister" class="intro">使用邮箱注册星游工坊账号</p>
 
         <form @submit.prevent="submit">
           <label for="email">邮箱</label>

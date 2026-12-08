@@ -2,7 +2,6 @@
 const props = defineProps({
   active: { type: String, default: '' },
   user: { type: Object, default: null },
-  loginUrl: { type: String, default: '/login' },
   search: { type: String, default: '' },
 })
 
@@ -26,7 +25,7 @@ function submitSearch(event) {
       <a href="/#games">发现</a>
       <a href="/ranking" :aria-current="active === 'ranking' ? 'page' : undefined">排行</a>
       <a href="/create" :aria-current="active === 'create' ? 'page' : undefined">创作工坊</a>
-      <a :href="user ? '/favorites' : '/login?next=%2Ffavorites'"
+      <a :href="user ? '/favorites' : '/login'"
         :aria-current="active === 'favorites' ? 'page' : undefined">我的收藏</a>
     </nav>
     <form class="search-field" action="/" role="search" @submit="submitSearch">
@@ -42,7 +41,7 @@ function submitSearch(event) {
       <a v-if="user" class="account-link account-avatar" href="/profile" aria-label="我的账号">
         {{ user.email.slice(0, 1).toUpperCase() }}
       </a>
-      <a v-else class="primary-action" :href="loginUrl">登录</a>
+      <a v-else class="primary-action" href="/login">登录</a>
     </div>
   </header>
 </template>

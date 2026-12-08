@@ -12,7 +12,6 @@ const atRanking = location.pathname === '/ranking'
 const atFavorites = location.pathname === '/favorites'
 const atCatalog = atHome || atRanking || atFavorites
 const gamePath = slug ? `games/${slug}` : 'games'
-const loginUrl = '/login?' + new URLSearchParams({ next: slug ? '/games/' + slug : atCatalog ? location.pathname : '/' })
 const pageSize = 20
 const user = ref(null)
 const games = ref([])
@@ -78,7 +77,7 @@ async function load() {
     if (!slug && !atCatalog) throw new Error('该页面不存在。')
     user.value = await currentUser().catch(() => null)
     if (atFavorites && !user.value) {
-      location.replace(loginUrl)
+      location.replace('/login')
       return
     }
     if (slug) {
@@ -100,7 +99,7 @@ async function load() {
 async function toggleFavorite(item) {
   if (atFavorites && pageMoreBusy.value) return
   if (!user.value) {
-    location.assign(loginUrl)
+    location.assign('/login')
     return
   }
   favorites.value[item.slug] = { busy: true }
@@ -140,7 +139,7 @@ async function loadComments(more = false) {
 
 async function toggleLike(item) {
   if (!user.value) {
-    location.assign(loginUrl)
+    location.assign('/login')
     return
   }
   const key = item.slug
@@ -183,7 +182,7 @@ onMounted(load)
 <template>
   <div class="discover">
     <SiteHeader v-model:search="search" :active="atHome ? 'home' : atRanking ? 'ranking' : atFavorites ? 'favorites' : ''"
-      :user="user" :login-url="loginUrl" />
+      :user="user" />
 
     <main v-if="atCatalog" class="discover-content">
       <section v-if="atHome" class="discover-hero" aria-labelledby="discover-title">
@@ -301,7 +300,7 @@ onMounted(load)
             </div>
             <p v-if="commentError" class="interaction-error" role="alert">{{ commentError }}</p>
           </form>
-          <p v-else class="comment-sign-in"><a :href="loginUrl">登录</a>后参与评论。</p>
+          <p v-else class="comment-sign-in"><a href="/login">登录</a>后参与评论。</p>
           <p v-if="commentsError" class="interaction-error" role="alert">{{ commentsError }}</p>
           <button v-if="commentsError" class="outline-button" type="button" @click="loadComments()">刷新评论</button>
           <p v-if="loadingComments" class="comment-empty" role="status">正在加载评论…</p>

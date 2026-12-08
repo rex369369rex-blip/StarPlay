@@ -47,6 +47,7 @@ class GoogleLogin:
             "redirect_uri": self.redirect_uri,
             "response_type": "code",
             "scope": "openid email",
+            "prompt": "select_account",
             "state": state,
             "nonce": nonce,
             "code_challenge": challenge.rstrip(b"=").decode("ascii"),
