@@ -64,7 +64,7 @@ def save_preview(task_id: str, game: Game) -> None:
 
 
 def publish_preview(
-    task_id: str, user_id: str, copy_object: Callable[[str], None],
+    task_id: str, user_id: str, prepare_publication: Callable[[Game], None],
 ) -> tuple[bool, str | None]:
     """锁定任务和游戏，把重复确认串行化，在正式对象就绪后更新状态。"""
     with Session(get_db_engine()) as session, session.begin():
@@ -78,7 +78,7 @@ def publish_preview(
             if task.status == "published" and game.status == "published":
                 return True, game.slug
             if task.status == "preview_ready" and game.status == "draft" and game.entry_object_key:
-                copy_object(game.entry_object_key)
+                prepare_publication(game)
                 game.status = "published"
                 game.published_at = datetime.now(timezone.utc).replace(tzinfo=None)
                 task.status = "published"

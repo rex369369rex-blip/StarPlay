@@ -1,6 +1,8 @@
 import logging
 import os
 from functools import cache
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
 from uuid import uuid4
@@ -10,13 +12,14 @@ from minio.commonconfig import CopySource
 from ..core.game_storage import GAME_BUCKET, PREVIEW_BUCKET, create_game_storage
 from ..models.games import Game
 from ..repositories import create as repository
-from ..schemas.create import CreateTaskStatusResponse, PublishGameResponse, SavePreviewRequest
+from ..schemas.create import CreateTaskStatusResponse, PublishGameRequest, PublishGameResponse, SavePreviewRequest
 from .create_agent import GenerationError, generate_game
 from .exceptions import ServiceError
 from .play import ENTRY_TTL, get_public_signer
 
 
 logger = logging.getLogger(__name__)
+MAX_COVER_BYTES = 900 * 1024
 
 
 @cache
@@ -95,15 +98,57 @@ def get_task_status(task_id: str, user_id: str) -> CreateTaskStatusResponse:
     return response
 
 
-def copy_to_published_bucket(object_key: str) -> None:
+def get_cover_format(cover: bytes) -> tuple[str, str]:
+    """根据图像文件头选择存储的扩展名和媒体类型。"""
+    if len(cover) > MAX_COVER_BYTES:
+        raise ServiceError(413, "封面大小不能超过 900 KiB。")
+    if cover.startswith(b"\x89PNG\r\n\x1a\n") and cover[12:16] == b"IHDR":
+        return "png", "image/png"
+    if cover.startswith(b"\xff\xd8\xff") and cover.endswith(b"\xff\xd9"):
+        return "jpg", "image/jpeg"
+    if cover.startswith(b"RIFF") and cover[8:12] == b"WEBP" and cover[12:16] in (b"VP8 ", b"VP8L", b"VP8X"):
+        return "webp", "image/webp"
+    if cover[4:8] == b"ftyp":
+        box_end = int.from_bytes(cover[:4], "big")
+        if 16 <= box_end <= len(cover):
+            brands = (cover[i:i + 4] for i in range(16, box_end, 4))
+            if cover[8:12] in (b"avif", b"avis") or any(brand in (b"avif", b"avis") for brand in brands):
+                return "avif", "image/avif"
+    raise ServiceError(422, "封面须为 PNG、JPEG、WebP 或 AVIF 图片。")
+
+
+def prepare_publication(game: Game, metadata: PublishGameRequest | None, cover: bytes | None) -> None:
+    """准备公开产物和展示字段，由仓储随发布状态一并提交。"""
+    cover_key = cover_url = media_type = None
+    if cover is not None:
+        extension, media_type = get_cover_format(cover)
+        cover_key = f"{game.slug}/cover-{sha256(cover).hexdigest()}.{extension}"
+        origin = os.getenv("GAME_ASSET_ORIGIN", "").rstrip("/")
+        cover_url = f"{origin}/{GAME_BUCKET}/{cover_key}"
+        if not origin or len(cover_url) > 255:
+            raise ServiceError(503, "游戏封面地址配置无效。")
+
     try:
-        get_internal_storage().copy_object(GAME_BUCKET, object_key, CopySource(PREVIEW_BUCKET, object_key))
+        storage = get_internal_storage()
+        object_key = game.entry_object_key
+        storage.copy_object(GAME_BUCKET, object_key, CopySource(PREVIEW_BUCKET, object_key))
+        if cover_key is not None and cover is not None and media_type is not None:
+            storage.put_object(GAME_BUCKET, cover_key, BytesIO(cover), len(cover), content_type=media_type)
     except Exception as error:
         raise ServiceError(503, "暂时无法发布游戏产物，请重试。") from error
 
+    if metadata is not None:
+        game.title = metadata.title
+        game.description = metadata.description
+        game.tags = metadata.tags
+    if cover_url is not None:
+        game.cover_url = cover_url
 
-def publish_game(task_id: str, user_id: str) -> PublishGameResponse:
-    found, slug = repository.publish_preview(task_id, user_id, copy_to_published_bucket)
+
+def publish_game(
+    task_id: str, user_id: str, metadata: PublishGameRequest | None = None, cover: bytes | None = None,
+) -> PublishGameResponse:
+    found, slug = repository.publish_preview(task_id, user_id, lambda game: prepare_publication(game, metadata, cover))
     if not found:
         raise ServiceError(404, "生成任务不存在。")
     if slug is None:
