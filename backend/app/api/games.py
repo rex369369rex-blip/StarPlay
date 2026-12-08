@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Path, Query, Response
 
 from ..schemas.games import GameCommentRequest, GameFavoriteRequest, GameLikeRequest, GameOperationRequest
-from ..services import games
+from ..services import games, play
 from ..utils.auth import get_current_user_id, get_optional_user_id, require_same_origin
 
 
@@ -42,6 +42,13 @@ def get_game_detail(slug: GameSlug, response: Response, user_id: Viewer):
     """读取指定作品的公开详情。"""
     response.headers["Cache-Control"] = "no-store"
     return games.get_game_detail(slug, user_id)
+
+
+@router.get("/api/games/{slug}/play", name="get_game_launch")
+def get_game_launch(slug: GameSlug, response: Response) -> play.GameLaunch:
+    """为已发布游戏签发一次限时入口。"""
+    response.headers["Cache-Control"] = "no-store"
+    return play.get_game_launch(slug)
 
 
 @router.post("/api/games/{slug}/plays", dependencies=[Depends(require_same_origin)], name="record_game_play")

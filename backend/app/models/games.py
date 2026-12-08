@@ -21,6 +21,7 @@ class Game(Base):
     tags: Mapped[list[str]] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(ENUM("draft", "published"))
     published_at: Mapped[datetime | None] = mapped_column(DATETIME(fsp=6))
+    entry_object_key: Mapped[str | None] = mapped_column(VARCHAR(512))
     play_count: Mapped[int] = mapped_column(BIGINT(unsigned=True))
     popularity: Mapped[int] = mapped_column(BIGINT(unsigned=True))
 

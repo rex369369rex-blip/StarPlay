@@ -79,6 +79,13 @@ def get_games_by_popularity(viewer_id: str | None, limit: int, before: tuple[int
         return session.execute(query.limit(limit)).all()
 
 
+def get_published_game_entry(slug: str) -> str | None:
+    with Session(get_db_engine()) as session:
+        return session.scalar(
+            select(Game.entry_object_key).where(Game.slug == slug, Game.status == "published")
+        )
+
+
 def get_published_game_metadata(slugs: list[str]) -> dict[str, GameMetadata]:
     return select_published_metadata(Game.slug.in_(slugs))
 

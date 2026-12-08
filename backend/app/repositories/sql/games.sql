@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS games (
     tags JSON NOT NULL,
     status ENUM('draft', 'published') NOT NULL,
     published_at DATETIME(6) NULL,
+    entry_object_key VARCHAR(512) NULL,
     play_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
     popularity BIGINT UNSIGNED NOT NULL DEFAULT 0,
     INDEX games_publication (status, published_at, slug)

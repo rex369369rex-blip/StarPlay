@@ -17,7 +17,47 @@ x-game-heat: &game-heat
   GAME_HEAT_FAVORITE_WEIGHT: ${GAME_HEAT_FAVORITE_WEIGHT:-5}
   GAME_HEAT_COMMENT_WEIGHT: ${GAME_HEAT_COMMENT_WEIGHT:-4}
 
+x-minio: &minio
+  MINIO_ROOT_USER: ${MINIO_ROOT_USER:-starplay-local}
+  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-starplay-local-dev}
+
 services:
+  minio:
+    image: coollabsio/minio:latest
+    command: [server, /data]
+    environment:
+      <<: *minio
+      MINIO_REGION_NAME: us-east-1
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: [CMD-SHELL, 'MC_HOST_play=http://127.0.0.1:9000 mc ready play']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  game-storage-init:
+    build: ./backend
+    command: [python, -m, app.game_storage_init]
+    environment:
+      <<: *minio
+      MINIO_INTERNAL_ORIGIN: http://minio:9000
+    volumes:
+      - ./examples/games:/sample-games:ro
+    depends_on:
+      minio:
+        condition: service_healthy
+
+  game-assets:
+    image: nginx:1.28-alpine
+    volumes:
+      - ./deploy/game-assets.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - '127.0.0.1:8081:80'
+    depends_on:
+      game-storage-init:
+        condition: service_completed_successfully
+
   mysql:
     image: mysql:8.4
     environment:
@@ -61,7 +101,8 @@ services:
   backend:
     build: ./backend
     environment:
-      <<: [*mysql-client, *rabbitmq-client, *game-heat]
+      <<: [*mysql-client, *rabbitmq-client, *game-heat, *minio]
+      GAME_ASSET_ORIGIN: ${GAME_ASSET_ORIGIN:-http://127.0.0.1:8081}
       REDIS_URL: redis://redis:6379/0
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Set AUTH_JWT_SECRET in .env}
       AUTH_ORIGIN: ${AUTH_ORIGIN:-http://localhost:8080}
@@ -72,6 +113,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      game-storage-init:
+        condition: service_completed_successfully
     healthcheck:
       test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/games', timeout=3).close()"]
       interval: 5s
@@ -112,6 +155,7 @@ services:
         condition: service_healthy
 
 volumes:
+  minio-data:
   mysql-data:
   redis-data:
   rabbitmq-data:
