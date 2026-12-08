@@ -13,7 +13,11 @@ TTL_JITTER_SECONDS = 30
 
 
 def metadata_key(slug: str) -> str:
-    return f"games:metadata:v1:{slug}"
+    return f"games:metadata:v2:{slug}"
+
+
+def delete_metadata(slug: str) -> None:
+    get_heat_redis().delete(metadata_key(slug))
 
 
 def read_metadata(slugs: list[str]) -> dict[str, GameMetadata]:

@@ -22,27 +22,36 @@ def get_hot_feed(
     before: tuple[int, str] | None, background_tasks: BackgroundTasks,
 ) -> dict:
     if before is not None:
-        page = get_cumulative_feed(viewer_id, limit, before)
-        return add_metadata(page, background_tasks, prewarm=False)
+        return get_cumulative_feed(viewer_id, limit, before)
     try:
         snapshot = as_of or game_heat.get_current_snapshot()
-        page = get_snapshot_page(viewer_id, limit, snapshot, offset)
+        page = get_snapshot_page(viewer_id, limit, snapshot, offset, background_tasks, first_page=as_of is None)
     except RedisError:
         logger.exception("Failed to read game heat snapshot")
         if as_of is not None:
             raise ServiceError(503, "热榜暂时不可用，请重试。") from None
-        return get_cumulative_feed(viewer_id, limit, None, include_metadata=True)
+        return get_cumulative_feed(viewer_id, limit, None)
     else:
         if page is None and as_of is not None:
             raise ServiceError(410, "热榜快照已过期，请从第一页重新请求。")
         if page is not None and (page["items"] or as_of is not None):
-            return add_metadata(page, background_tasks, prewarm=as_of is None)
+            return page
     page = get_cumulative_feed(viewer_id, limit, None)
-    return add_metadata(page, background_tasks, prewarm=True)
+    entries = {item["slug"]: GameMetadata.model_validate(item) for item in page["items"]}
+    if entries:
+        background_tasks.add_task(prewarm_metadata, entries, None)
+    return page
 
 
-def get_snapshot_page(viewer_id: str | None, limit: int, as_of: str, offset: int) -> dict | None:
+def get_snapshot_page(
+    viewer_id: str | None, limit: int, as_of: str, offset: int,
+    background_tasks: BackgroundTasks, *, first_page: bool,
+) -> dict | None:
     items = []
+    loaded: dict[str, GameMetadata] = {}
+    cache_available = True
+    has_cache_hit = False
+    next_offset = None
     position = offset
     size = limit + 1
     while True:
@@ -51,17 +60,47 @@ def get_snapshot_page(viewer_id: str | None, limit: int, as_of: str, offset: int
             return None
         if not ranks:
             break
-        rows = games.get_published_games_by_slugs(viewer_id, [slug for slug, _ in ranks])
-        by_slug = {row.slug: row for row in rows}
+        slugs = [slug for slug, _ in ranks]
+        viewer_state = {}
+        if viewer_id is not None:
+            viewer_state = {row.slug: row for row in games.get_published_games_by_slugs(viewer_id, slugs)}
+            slugs = [slug for slug in slugs if slug in viewer_state]
+
+        cached = {}
+        if cache_available:
+            try:
+                cached = game_metadata.read_metadata(slugs)
+            except RedisError:
+                logger.warning("Game metadata cache read failed", exc_info=True)
+                cache_available = False
+        has_cache_hit |= bool(cached)
+        missing = [slug for slug in slugs if slug not in cached]
+        from_mysql = games.get_published_game_metadata(missing) if missing else {}
+        loaded.update(from_mysql)
+        metadata = cached | from_mysql
         for slug, score in ranks:
-            if slug in by_slug:
+            if slug in metadata:
                 if len(items) == limit:
-                    return snapshot_response(as_of, items, position)
-                items.append(build_feed_item(by_slug[slug], score))
+                    next_offset = position
+                    break
+                state = viewer_state.get(slug)
+                item = metadata[slug].model_dump()
+                if state is not None:
+                    item.update(play_count=state.play_count, like_count=state.like_count)
+                items.append({
+                    **item, "heat_score": score,
+                    "liked": state.liked if state is not None else False,
+                    "favorited": state.favorited if state is not None else False,
+                })
             position += 1
-        if len(ranks) < size:
+        if next_offset is not None or len(ranks) < size:
             break
-    return snapshot_response(as_of, items, None)
+    if cache_available and loaded:
+        if first_page and not has_cache_hit:
+            background_tasks.add_task(prewarm_metadata, loaded, as_of)
+        else:
+            background_tasks.add_task(cache_metadata, loaded)
+    return snapshot_response(as_of, items, next_offset)
 
 
 def snapshot_response(as_of: str, items: list[dict], next_offset: int | None) -> dict:
@@ -71,58 +110,18 @@ def snapshot_response(as_of: str, items: list[dict], next_offset: int | None) ->
     }
 
 
-def get_cumulative_feed(
-    viewer_id: str | None, limit: int, before: tuple[int, str] | None, *, include_metadata: bool = False,
-) -> dict:
-    rows = games.get_games_by_popularity(viewer_id, limit + 1, before, include_metadata=include_metadata)
+def get_cumulative_feed(viewer_id: str | None, limit: int, before: tuple[int, str] | None) -> dict:
+    rows = games.get_games_by_popularity(viewer_id, limit + 1, before)
     next_cursor = None
     if len(rows) > limit:
-        last_row = rows[limit - 1]
-        last_game = last_row[0] if include_metadata else last_row
+        last_game = rows[limit - 1][0]
         next_cursor = {"before_score": last_game.popularity, "before_slug": last_game.slug}
-    if include_metadata:
-        items = [{**build_game_detail(*row), "heat_score": row[0].popularity} for row in rows[:limit]]
-    else:
-        items = [build_feed_item(row, row.popularity) for row in rows[:limit]]
+    items = [{**build_game_detail(*row), "heat_score": row[0].popularity} for row in rows[:limit]]
     return {
         "source": "cumulative", "as_of": None,
         "items": items,
         "next_offset": None, "next_cursor": next_cursor, "has_more": next_cursor is not None,
     }
-
-
-def build_feed_item(row, score: int) -> dict:
-    return {
-        "slug": row.slug, "play_count": row.play_count, "like_count": row.like_count,
-        "liked": row.liked, "favorited": row.favorited, "heat_score": score,
-    }
-
-
-def add_metadata(page: dict, background_tasks: BackgroundTasks, *, prewarm: bool) -> dict:
-    slugs = [item["slug"] for item in page["items"]]
-    if not slugs:
-        return page
-
-    try:
-        cached = game_metadata.read_metadata(slugs)
-    except RedisError:
-        logger.warning("Game metadata cache read failed", exc_info=True)
-        metadata = games.get_published_game_metadata(slugs)
-    else:
-        missing = [slug for slug in slugs if slug not in cached]
-        loaded = games.get_published_game_metadata(missing) if missing else {}
-        if loaded:
-            if prewarm and not cached:
-                background_tasks.add_task(prewarm_metadata, loaded, page["as_of"])
-            else:
-                background_tasks.add_task(cache_metadata, loaded)
-        metadata = cached | loaded
-
-    page["items"] = [
-        {**metadata[item["slug"]].model_dump(), **item}
-        for item in page["items"] if item["slug"] in metadata
-    ]
-    return page
 
 
 def cache_metadata(entries: dict[str, GameMetadata]) -> None:

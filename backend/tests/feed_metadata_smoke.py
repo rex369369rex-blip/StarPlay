@@ -2,6 +2,8 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from subprocess import run
+from sys import executable
 from time import sleep, time
 from unittest.mock import patch
 from uuid import uuid4
@@ -48,16 +50,28 @@ def main():
 
     with get_db_engine().begin() as connection:
         connection.execute(update(Game).where(Game.slug == slugs[0]).values(title="New title", play_count=7))
-        connection.execute(update(Game).where(Game.slug == slugs[1]).values(status="draft"))
         connection.execute(update(Game).where(Game.slug == slugs[9]).values(description="Refreshed metadata"))
+    run([executable, "-m", "app.unpublish_game", slugs[1]], check=True)
+    assert not cache.exists(key(slugs[1]))
     cache.delete(key(slugs[9]))
     cache.delete(key(slugs[99]))
     page = call("feed/hot", as_of=pages[0]["as_of"], offset=0, limit=10)
-    assert page["items"][0]["title"] == "Test game 0" and page["items"][0]["play_count"] == 7
+    assert page["items"][0]["title"] == "Test game 0" and page["items"][0]["play_count"] == 0
     assert slugs[1] not in [item["slug"] for item in page["items"]]
+    assert len(page["items"]) == 10 and page["items"][-1]["slug"] == slugs[10]
+    call(f"games/{slugs[1]}", status=404)
     assert any(item["description"] == "Refreshed metadata" for item in page["items"])
     eventually(lambda: cache.exists(key(slugs[9])))
     assert not cache.exists(key(slugs[99]))
+
+    credentials = {"email": f"{prefix}@example.com", "password": f"Example-{uuid4().hex}"}
+    call("auth/register", method="POST", body=credentials, status=201)
+    token = call("auth/login", method="POST", body=credentials)["access_token"]
+    call(f"games/{slugs[0]}/favorite", method="PUT", body={"favorited": True}, token=token)
+    signed_in = call("feed/hot", as_of=pages[0]["as_of"], offset=0, limit=10, token=token)
+    assert signed_in["items"][0]["favorited"] is True
+    assert signed_in["items"][0]["play_count"] == 7
+    assert page["items"][0]["favorited"] is False
 
     # Fail only the metadata cache while the Redis rank snapshot remains available.
     cache.execute_command("ACL", "SETUSER", "default", "-mget")

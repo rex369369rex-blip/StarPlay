@@ -15,6 +15,8 @@ class GameMetadata(BaseModel):
     cover_url: str
     tags: list[str]
     published_at: datetime | None
+    play_count: int
+    like_count: int
 
     @field_validator("published_at")
     @classmethod

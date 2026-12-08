@@ -13,9 +13,12 @@ from ..schemas.games import GameMetadata
 from .users import is_duplicate_key
 
 
+def game_like_count():
+    return select(func.count()).where(GameLike.game_slug == Game.slug).correlate(Game).scalar_subquery()
+
+
 def published_games_query(viewer_id: str | None, *, include_metadata: bool = True):
     """查询公开作品、点赞数和当前访客的互动状态。"""
-    count = select(func.count()).where(GameLike.game_slug == Game.slug).correlate(Game).scalar_subquery()
     liked = favorited = literal(False)
     if viewer_id is not None:
         liked = select(GameLike.user_id).where(
@@ -26,7 +29,7 @@ def published_games_query(viewer_id: str | None, *, include_metadata: bool = Tru
         ).correlate(Game).exists()
     columns = (Game,) if include_metadata else (Game.slug, Game.play_count, Game.popularity)
     return select(
-        *columns, count.label("like_count"), liked.label("liked"), favorited.label("favorited"),
+        *columns, game_like_count().label("like_count"), liked.label("liked"), favorited.label("favorited"),
     ).where(Game.status == "published")
 
 
@@ -64,12 +67,8 @@ def get_published_games_by_slugs(viewer_id: str | None, slugs: list[str]):
         return session.execute(query).all()
 
 
-def get_games_by_popularity(
-    viewer_id: str | None, limit: int, before: tuple[int, str] | None, *, include_metadata: bool = True,
-):
-    query = published_games_query(viewer_id, include_metadata=include_metadata).order_by(
-        Game.popularity.desc(), Game.slug,
-    )
+def get_games_by_popularity(viewer_id: str | None, limit: int, before: tuple[int, str] | None):
+    query = published_games_query(viewer_id).order_by(Game.popularity.desc(), Game.slug)
     if before is not None:
         score, slug = before
         query = query.where(or_(
@@ -91,11 +90,21 @@ def get_latest_game_metadata(limit: int, exclude: set[str]) -> dict[str, GameMet
 def select_published_metadata(predicate, *, latest_limit: int | None = None) -> dict[str, GameMetadata]:
     query = select(
         Game.slug, Game.title, Game.author, Game.description, Game.cover_url, Game.tags, Game.published_at,
+        Game.play_count, game_like_count().label("like_count"),
     ).where(Game.status == "published", predicate)
     if latest_limit is not None:
         query = query.order_by(Game.published_at.desc(), Game.slug).limit(latest_limit)
     with Session(get_db_engine()) as session:
         return {row.slug: GameMetadata.model_validate(row) for row in session.execute(query)}
+
+
+def unpublish_game(slug: str) -> bool:
+    with Session(get_db_engine()) as session, session.begin():
+        game = session.get(Game, slug, with_for_update=True)
+        if game is None:
+            return False
+        game.status = "draft"
+        return True
 
 
 def get_game_comment_list(slug: str, before: int | None, limit: int) -> list[GameComment] | None:
