@@ -40,7 +40,8 @@ async function launch({ reload = false } = {}) {
     if (!reload) pendingPlay ??= { id: crypto.randomUUID() }
     const { entry_url } = await gameRequest(`games/${props.game.slug}/play`)
     const url = new URL(entry_url)
-    if (!['http:', 'https:'].includes(url.protocol) || !url.pathname.startsWith(`/games/${props.game.slug}/`)) {
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin === window.location.origin ||
+        !url.pathname.startsWith(`/games/${props.game.slug}/`)) {
       throw new Error('Invalid game entry')
     }
     // A cross-origin iframe cannot expose its HTTP status to the player.
@@ -113,7 +114,7 @@ async function fullscreen() {
         <button type="button" class="outline-button" @click="fullscreen">切换全屏</button>
       </div>
       <iframe ref="frame" class="game-frame" :src="entry" :title="game.title"
-        sandbox="allow-scripts allow-pointer-lock" referrerpolicy="no-referrer"></iframe>
+        sandbox="allow-scripts allow-same-origin allow-pointer-lock" referrerpolicy="no-referrer"></iframe>
     </template>
     <p v-if="error" class="interaction-error" role="alert">{{ error }}</p>
   </div>

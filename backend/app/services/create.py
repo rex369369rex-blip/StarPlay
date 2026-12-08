@@ -6,10 +6,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
 from uuid import uuid4
 
-from minio.commonconfig import CopySource
-
 from ..agent.models.deepseek import GenerationError
 from ..agent.tools.attachments import persist_attachments, validate_attachments
+from ..agent.tools.game_html import HTML_CONTENT_TYPE, MAX_GAME_HTML_BYTES, UnsafeGameHTML, validate_game_html
 from ..agent.tools.runtime import ToolError
 from ..agent.tools.uploads import process_uploads
 from ..agent.workflow.graph import execute_graph
@@ -81,9 +80,16 @@ def save_preview(task_id: str, entry: Path, metadata: SavePreviewRequest, *, att
     number = source["next_version"] if source else 1
     object_key = f"{slug}/v{number}/{task_id}/index.html"
     try:
-        get_internal_storage().fput_object(
-            PREVIEW_BUCKET, object_key, str(entry), content_type="text/html; charset=utf-8",
+        if entry.name != "index.html":
+            raise UnsafeGameHTML()
+        with entry.open("rb") as file:
+            html = file.read(MAX_GAME_HTML_BYTES + 1)
+        validate_game_html(html)
+        get_internal_storage().put_object(
+            PREVIEW_BUCKET, object_key, BytesIO(html), len(html), content_type=HTML_CONTENT_TYPE,
         )
+    except UnsafeGameHTML:
+        raise
     except Exception as error:
         raise GenerationError("无法上传游戏预览到 MinIO。") from error
     repository.save_preview(task_id, GameVersion(
@@ -187,11 +193,22 @@ def prepare_publication(game: GameVersion, metadata: PublishGameRequest | None, 
             raise ServiceError(503, "游戏封面地址配置无效。")
 
     try:
-        storage = get_internal_storage()
         object_key = game.entry_object_key
-        storage.copy_object(GAME_BUCKET, object_key, CopySource(PREVIEW_BUCKET, object_key))
+        if Path(object_key).suffix != ".html":
+            raise UnsafeGameHTML()
+        storage = get_internal_storage()
+        response = storage.get_object(PREVIEW_BUCKET, object_key)
+        try:
+            html = response.read(MAX_GAME_HTML_BYTES + 1)
+        finally:
+            response.close()
+            response.release_conn()
+        validate_game_html(html)
+        storage.put_object(GAME_BUCKET, object_key, BytesIO(html), len(html), content_type=HTML_CONTENT_TYPE)
         if cover_key is not None and cover is not None and media_type is not None:
             storage.put_object(GAME_BUCKET, cover_key, BytesIO(cover), len(cover), content_type=media_type)
+    except UnsafeGameHTML as error:
+        raise ServiceError(422, str(error)) from None
     except Exception as error:
         raise ServiceError(503, "暂时无法发布游戏产物，请重试。") from error
 

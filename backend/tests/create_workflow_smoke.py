@@ -16,10 +16,13 @@ from app.agent.memory.store import get_memory, get_memory_redis
 from app.agent.models.deepseek import CreationModel, GenerationError
 from app.agent.workflow.graph import execute_graph
 from app.agent.tools import runtime
+from app.agent.tools.game_html import SECURITY_MESSAGE
 from app.core.db_config import get_db_engine
 from app.models.users import User
 from app.repositories import create as repository
+from app.services.create import prepare_publication
 from app.services.create_events import events
+from app.services.exceptions import ServiceError
 
 
 DESIGN = {
@@ -57,6 +60,19 @@ def check_runtime():
         assert_tool_error(lambda: tools.invoke("coder", "read_file", {
             "path": "index.html", "offset": "0",
         }), "invalid_arguments")
+        entry = Path(folder) / "index.html"
+        tools.invoke("coder", "write_file", {"path": "index.html", "content": HTML})
+        for value in ("window.top", "window.parent", "document.cookie", "localStorage",
+                      "http://example.invalid", "HTTPS://example.invalid"):
+            assert_tool_error(lambda: tools.invoke("coder", "write_file", {
+                "path": "index.html", "content": HTML.replace("</body>", f"<p>{value}</p></body>"),
+            }), "unsafe_game_html")
+            assert entry.read_text(encoding="utf-8") == HTML
+        for suffix in ("js", "exe", "sh"):
+            assert_tool_error(lambda: tools.invoke("coder", "write_file", {
+                "path": f"index.{suffix}", "content": HTML,
+            }), "invalid_arguments")
+            assert not (Path(folder) / f"index.{suffix}").exists()
         full = "大型结果" * 5000
         reference = tools.context_result(full, "大结果摘要")
         assert set(reference) == {"summary", "path"}
@@ -153,6 +169,47 @@ def run(owner):
         assert "event: preview_ready" in replayed and '"draft"' in replayed and '"stage": "planning"' not in replayed
         assert '"attempt": 1' in replayed
         print("SQLite recovery in a new temporary directory, one repair, real browser and SSE replay passed")
+
+        secured = new_task(owner, "安全拦截后重写")
+
+        def repair_unsafe(messages, *, max_tokens):
+            if "网页游戏开发" in messages[0]["content"]:
+                assert "你唯一的任务是生成纯前端 HTML 游戏。" in messages[0]["content"]
+                if SECURITY_MESSAGE not in messages[-1]["content"]:
+                    return json.dumps({"html": HTML.replace("</body>", "<p>localStorage</p></body>")})
+            return fixed_model(messages, max_tokens=max_tokens)
+
+        model_handler = repair_unsafe
+        with TemporaryDirectory() as directory:
+            extra = Path(directory) / "ignored.js"
+            extra.write_text("fixture", encoding="utf-8")
+            execute_graph(secured, secured, "安全拦截后重写", Path(directory))
+            assert not extra.exists()
+        error = repository.get_event(secured, "coder-0:write_file:error")
+        assert error["code"] == "unsafe_game_html" and error["message"] == SECURITY_MESSAGE
+        assert not repository.get_event(secured, "tester-0:tool:input")
+        task, version = repository.get_task(secured, owner)
+        assert task.status == "preview_ready"
+        with patch("app.services.create.get_internal_storage") as get_storage:
+            storage = get_storage.return_value
+            response = storage.get_object.return_value
+            response.read.return_value = b"<html><p>localStorage</p></html>"
+            try:
+                prepare_publication(version, None, None)
+            except ServiceError as error:
+                assert error.status == 422 and str(error) == SECURITY_MESSAGE
+            else:
+                raise AssertionError("Unsafe stored preview should be rejected")
+            storage.put_object.assert_not_called()
+            response.close.assert_called_once()
+            response.release_conn.assert_called_once()
+            response.read.return_value = HTML.encode()
+            prepare_publication(version, None, None)
+            bucket, key, body, size = storage.put_object.call_args.args
+            assert bucket == "games" and key == version.entry_object_key
+            assert body.read() == HTML.encode() and size == len(HTML.encode())
+        model_handler = fixed_model
+        print("Unsafe write, automatic rewrite, extra file cleanup and publication recheck passed")
 
         with TemporaryDirectory() as workspace:
             model = CreationModel(recovered, recovered, runtime.ToolRuntime(recovered, Path(workspace)))

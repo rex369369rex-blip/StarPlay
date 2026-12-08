@@ -79,7 +79,7 @@ export async function checkPreview(task) {
   const url = new URL(task.preview_url)
   const prefix = '/game-previews/' + task.game_slug + '/'
   const entry = url.pathname.slice(prefix.length)
-  if (!['https:', 'http:'].includes(url.protocol) || !url.pathname.startsWith(prefix) ||
+  if (!['https:', 'http:'].includes(url.protocol) || url.origin === window.location.origin || !url.pathname.startsWith(prefix) ||
       (entry !== 'index.html' && entry !== 'v' + task.version + '/' + task.task_id + '/index.html')) {
     throw new Error('预览地址无效。')
   }

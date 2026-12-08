@@ -330,7 +330,7 @@ onUnmounted(() => {
         </div>
         <div class="workbench-stage">
           <iframe v-if="previewUrl" :key="previewVersion" :src="previewUrl" :title="title || '游戏预览'"
-            sandbox="allow-scripts allow-pointer-lock" referrerpolicy="no-referrer"></iframe>
+            sandbox="allow-scripts allow-same-origin allow-pointer-lock" referrerpolicy="no-referrer"></iframe>
           <div v-else class="workbench-preview-empty">
             <strong v-if="previewLoading">正在加载游戏预览…</strong>
             <strong v-else-if="previewError" role="alert">{{ previewError }}</strong>
