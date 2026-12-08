@@ -24,6 +24,20 @@ class CreateTaskResponse(BaseModel):
     status: Literal["pending"] = "pending"
 
 
+class ConversationResponse(BaseModel):
+    conversation_id: UUID
+    task_id: UUID
+    title: str
+
+
+class ConversationTurnResponse(BaseModel):
+    task_id: UUID
+    idea: str
+    status: Literal["pending", "generating", "preview_ready", "published", "failed"]
+    attachments: list[str]
+    error: str | None = None
+
+
 class DraftGameResponse(BaseModel):
     title: str
     description: str

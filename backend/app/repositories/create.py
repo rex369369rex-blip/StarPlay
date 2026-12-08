@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects.mysql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from ..core.db_config import get_db_engine
 from ..models.create import GameVersion, GenerationEvent, GenerationTask
@@ -120,6 +120,40 @@ def get_task(task_id: str, user_id: str) -> tuple[GenerationTask, GameVersion | 
             .where(GenerationTask.id == task_id, GenerationTask.user_id == user_id)
         ).one_or_none()
         return (row[0], row[1]) if row else None
+
+
+def list_conversations(user_id: str, limit: int, offset: int):
+    """按最近一次提交列出账号的会话，兼容没有会话 ID 的旧任务。"""
+    root_id = func.coalesce(GenerationTask.conversation_id, GenerationTask.id)
+    order = (GenerationTask.created_at.desc(), GenerationTask.id.desc())
+    latest = select(
+        root_id.label("conversation_id"), GenerationTask.id.label("task_id"),
+        GenerationTask.created_at.label("created_at"),
+        func.row_number().over(partition_by=root_id, order_by=order).label("rank"),
+    ).where(GenerationTask.user_id == user_id).subquery()
+    root = aliased(GenerationTask)
+    query = (
+        select(latest.c.conversation_id, latest.c.task_id, root.idea)
+        .join(root, root.id == latest.c.conversation_id)
+        .where(latest.c.rank == 1, root.user_id == user_id)
+        .order_by(latest.c.created_at.desc(), latest.c.task_id.desc()).offset(offset).limit(limit)
+    )
+    with Session(get_db_engine()) as session:
+        return session.execute(query).all()
+
+
+def get_conversation_turns(conversation_id: str, user_id: str):
+    """读取会话中的各次提交及其附件记录。"""
+    query = (
+        select(GenerationTask, GenerationEvent.payload)
+        .outerjoin(GenerationEvent, (GenerationEvent.task_id == GenerationTask.id) &
+                   (GenerationEvent.event_key == "prompt"))
+        .where(GenerationTask.user_id == user_id,
+               or_(GenerationTask.id == conversation_id, GenerationTask.conversation_id == conversation_id))
+        .order_by(GenerationTask.created_at, GenerationTask.id)
+    )
+    with Session(get_db_engine()) as session:
+        return session.execute(query).all()
 
 
 def latest_available_versions(user_id: str, limit: int, offset: int):

@@ -1,11 +1,18 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { checkPreview, publishCreation, streamCreation, submitCreation } from './create'
+import { checkPreview, fetchConversation, fetchConversations, publishCreation, streamCreation, submitCreation } from './create'
 import { attachmentAccept, maxAttachments, prepareAttachment } from './createAttachments'
 import PublishGameForm from './PublishGameForm.vue'
 
-const props = defineProps({ user: { type: Object, required: true } })
-const storageKey = 'starplay:create:' + props.user.id
+defineProps({ user: { type: Object, required: true } })
+const pageSize = 20
+const conversations = ref([])
+const turns = ref([])
+const historyOpen = ref(false)
+const historyLoading = ref(false)
+const historyError = ref('')
+const hasMore = ref(false)
+const conversationError = ref('')
 const input = ref('')
 const idea = ref('')
 const attachments = ref([])
@@ -21,13 +28,15 @@ const previewUrl = ref('')
 const previewLoading = ref(false)
 const previewVersion = ref(0)
 const composer = ref(null)
-const chat = ref(null)
 const releaseForm = ref(null)
 let timer
 let subscription
+let conversationRequest
+let historyRequest = 0
 let cursor = ''
 let disposed = false
 let attachmentSelection = 0
+let selectionVersion = 0
 
 const isRunning = computed(() => ['pending', 'generating'].includes(task.value?.status))
 const composerDisabled = computed(() => busy.value || isRunning.value || Boolean(task.value && !task.value.status))
@@ -55,6 +64,10 @@ const completedStages = {
   preparing_preview: '预览已就绪',
 }
 const statusLabel = computed(() => stages[task.value?.status] || '等待预览')
+const previousTurns = computed(() => {
+  const index = turns.value.findIndex((turn) => turn.task_id === task.value?.task_id)
+  return index < 0 ? [] : turns.value.slice(0, index)
+})
 const progress = computed(() => {
   const summary = task.value?.progress?.map((step) => ({
     label: step.state === 'skipped' && step.stage === 'testing' ? '测试环境不可用，转入代码审核'
@@ -69,23 +82,34 @@ const progress = computed(() => {
   return [{ label: statusLabel.value, state: isRunning.value ? 'active' : task.value.status }]
 })
 
-function remember() {
+async function loadHistory(more = false) {
+  const request = ++historyRequest
+  const offset = more ? conversations.value.length : 0
+  historyLoading.value = true
+  historyError.value = ''
   try {
-    if (task.value) {
-      sessionStorage.setItem(storageKey, JSON.stringify({
-        id: task.value.task_id, idea: idea.value, attachments: sentAttachments.value,
-      }))
-    } else sessionStorage.removeItem(storageKey)
-  } catch {
-    // The workspace remains usable when browser storage is unavailable.
+    const page = await fetchConversations(pageSize, offset)
+    if (disposed || request !== historyRequest) return
+    const known = new Set(more ? conversations.value.map((item) => item.conversation_id) : [])
+    const fresh = page.filter((item) => !known.has(item.conversation_id))
+    conversations.value = more ? [...conversations.value, ...fresh] : fresh
+    hasMore.value = page.length === pageSize
+  } catch (error) {
+    if (!disposed && request === historyRequest) historyError.value = error.message
+  } finally {
+    if (request === historyRequest) historyLoading.value = false
   }
 }
 
 function reset() {
+  selectionVersion++
   clearTimeout(timer)
   subscription?.abort()
+  conversationRequest?.abort()
   cursor = ''
   task.value = null
+  turns.value = []
+  conversationError.value = ''
   idea.value = ''
   input.value = ''
   attachmentSelection++
@@ -98,9 +122,52 @@ function reset() {
   previewError.value = ''
   previewUrl.value = ''
   previewLoading.value = false
-  if (location.search) history.replaceState(null, '', location.pathname)
-  remember()
+}
+
+function newConversation() {
+  reset()
+  historyOpen.value = false
+  if (location.search !== '?new=1') history.pushState(null, '', '/create?new=1')
   void nextTick(() => composer.value?.focus())
+}
+
+async function loadConversation(id) {
+  conversationRequest?.abort()
+  const request = new AbortController()
+  conversationRequest = request
+  conversationError.value = ''
+  try {
+    const history = await fetchConversation(id, request.signal)
+    if (disposed || request.signal.aborted) return
+    turns.value = history
+    const selected = history.find((turn) => turn.task_id === id)
+    if (selected) {
+      idea.value = selected.idea
+      sentAttachments.value = selected.attachments.map((name) => ({ name }))
+    }
+  } catch (error) {
+    if (!disposed && !request.signal.aborted) conversationError.value = error.message
+  }
+}
+
+function openConversation(id, navigate = true) {
+  historyOpen.value = false
+  if (task.value?.task_id === id) return
+  reset()
+  task.value = { task_id: id }
+  if (navigate) history.pushState(null, '', '/create?' + new URLSearchParams({ work: id }))
+  void loadConversation(id)
+  void connectTask(id)
+}
+
+function restoreLocation() {
+  const query = new URLSearchParams(location.search)
+  const selected = query.get('work') || (!query.has('new') && conversations.value[0]?.task_id)
+  if (selected) {
+    if (!query.has('work')) history.replaceState(null, '', '/create?' + new URLSearchParams({ work: selected }))
+    openConversation(selected, false)
+  }
+  else reset()
 }
 
 async function addAttachments(event) {
@@ -123,19 +190,18 @@ async function addAttachments(event) {
   attachmentError.value = errors.filter(Boolean).join(' ')
 }
 
-async function loadPreview(snapshot) {
-  const expectedId = snapshot.task_id
+async function loadPreview(snapshot, connection) {
   previewLoading.value = true
   previewError.value = ''
   try {
     const url = await checkPreview(snapshot)
-    if (disposed || task.value?.task_id !== expectedId) return
+    if (disposed || connection.signal.aborted) return
     previewUrl.value = url
     previewVersion.value++
   } catch {
-    if (task.value?.task_id === expectedId) previewError.value = '游戏预览加载失败，请重新加载。'
+    if (!connection.signal.aborted) previewError.value = '游戏预览加载失败，请重新加载。'
   } finally {
-    if (task.value?.task_id === expectedId) previewLoading.value = false
+    if (!connection.signal.aborted) previewLoading.value = false
   }
 }
 
@@ -161,7 +227,7 @@ async function connectTask(id, { reloadPreview = false, retries = 0 } = {}) {
       } else if (['preview_ready', 'failed', 'published'].includes(event)) {
         terminal = true
         task.value = { ...task.value, ...data }
-        if (data.preview_url && (!previewUrl.value || reloadPreview)) await loadPreview(data)
+        if (data.preview_url && (!previewUrl.value || reloadPreview)) await loadPreview(data, connection)
       }
       if (eventId) cursor = eventId
     })
@@ -181,7 +247,7 @@ async function start(text, selected = attachments.value, reuseAttachmentsFrom) {
   if (!prompt || busy.value || isRunning.value || preparingAttachments.value) return
   // A disconnected stream can leave the task running on the server.
   if (task.value && !['failed', 'published', 'preview_ready'].includes(task.value.status)) return
-  const previousTask = task.value
+  const selection = selectionVersion
   busy.value = true
   submitError.value = ''
   try {
@@ -189,15 +255,17 @@ async function start(text, selected = attachments.value, reuseAttachmentsFrom) {
     const names = (reuseAttachmentsFrom ? sentAttachments.value : selected).map(({ name }) => ({ name }))
     const created = await submitCreation(prompt, task.value?.conversation_id, selected, source, reuseAttachmentsFrom)
     if (disposed) return
+    void loadHistory()
+    if (selectionVersion !== selection) return
     reset()
     idea.value = prompt
     sentAttachments.value = names
     task.value = created
-    if (source) history.replaceState(null, '', '/create?' + new URLSearchParams({ work: created.task_id }))
-    remember()
+    history.replaceState(null, '', '/create?' + new URLSearchParams({ work: created.task_id }))
+    void loadConversation(created.task_id)
     void connectTask(created.task_id)
   } catch (error) {
-    if (!disposed && task.value === previousTask) {
+    if (!disposed && selectionVersion === selection) {
       input.value = prompt
       submitError.value = error.message
     }
@@ -214,33 +282,20 @@ async function publish(metadata) {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   document.title = '创作工作台 · 星游工坊'
-  const query = new URLSearchParams(location.search)
-  if (query.has('new')) {
-    reset()
-    return
-  }
-  const selected = query.get('work')
-  let saved
-  try {
-    saved = JSON.parse(sessionStorage.getItem(storageKey))
-  } catch {
-    // A selected work remains available independently of tab storage.
-  }
-  const id = selected || saved?.id
-  if (!id) return
-  task.value = { task_id: id }
-  if (saved?.id === id) {
-    idea.value = saved.idea || ''
-    sentAttachments.value = (saved.attachments || []).map(({ name }) => ({ name }))
-  }
-  void connectTask(id)
+  window.addEventListener('popstate', restoreLocation)
+  restoreLocation()
+  await loadHistory()
+  if (!disposed && !location.search && !task.value && !input.value && !busy.value &&
+      !attachments.value.length && !preparingAttachments.value) restoreLocation()
 })
 onUnmounted(() => {
   disposed = true
+  window.removeEventListener('popstate', restoreLocation)
   clearTimeout(timer)
   subscription?.abort()
+  conversationRequest?.abort()
 })
 </script>
 
@@ -248,19 +303,49 @@ onUnmounted(() => {
   <main class="workbench">
     <aside class="workbench-rail" aria-label="创作导航">
       <a class="brand" href="/" aria-label="星游工坊首页"><span class="brand-mark" aria-hidden="true"></span>星游工坊</a>
-      <button class="workbench-button workbench-new" type="button" :disabled="busy || isRunning" @click="reset">＋ 新建创作</button>
-      <button v-if="idea" class="workbench-thread" type="button" aria-current="true" :title="idea"
-        @click="chat?.scrollTo({ top: 0 })">{{ idea }}</button>
+      <button class="workbench-button workbench-new" type="button" :disabled="busy" @click="newConversation">＋ 新建创作</button>
+      <button class="workbench-button workbench-history-toggle" type="button" :aria-expanded="historyOpen"
+        aria-controls="workbench-history" @click="historyOpen = !historyOpen">历史</button>
+      <nav id="workbench-history" class="workbench-history" :class="{ 'is-open': historyOpen }" aria-label="创作历史">
+        <h2>创作历史</h2>
+        <ul>
+          <li v-for="item in conversations" :key="item.conversation_id">
+            <button class="workbench-thread" type="button" :disabled="busy" :title="item.title"
+              :aria-current="item.conversation_id === task?.conversation_id || item.task_id === task?.task_id ? 'true' : undefined"
+              @click="openConversation(item.task_id)">{{ item.title }}</button>
+          </li>
+        </ul>
+        <p v-if="historyLoading" role="status">正在加载…</p>
+        <template v-else-if="historyError">
+          <p role="alert">{{ historyError }}</p>
+          <button class="workbench-button" type="button" @click="loadHistory()">重试</button>
+        </template>
+        <p v-else-if="!conversations.length">暂无创作记录</p>
+        <button v-else-if="hasMore" class="workbench-button" type="button" @click="loadHistory(true)">加载更多</button>
+      </nav>
       <a class="workbench-account" href="/works">我的作品</a>
     </aside>
     <section class="workbench-conversation" aria-labelledby="workbench-title">
       <header class="workbench-top"><h1 id="workbench-title">创作工作台</h1></header>
-      <div ref="chat" class="workbench-chat">
+      <div class="workbench-chat">
         <div v-if="!task" class="workbench-hero">
           <h2>你想做什么游戏？</h2>
           <p>描述玩法、操作方式和胜利条件。</p>
         </div>
         <template v-else>
+          <div v-if="conversationError" class="workbench-result workbench-error" role="alert">
+            <p>{{ conversationError }}</p>
+            <button class="workbench-button" type="button" @click="loadConversation(task.task_id)">重试加载历史消息</button>
+          </div>
+          <section v-for="turn in previousTurns" :key="turn.task_id" class="workbench-past-turn" aria-label="历史消息">
+            <p class="workbench-message">{{ turn.idea }}</p>
+            <ul v-if="turn.attachments.length" class="workbench-attachments workbench-sent-attachments" aria-label="已提交附件">
+              <li v-for="(name, index) in turn.attachments" :key="index">{{ name }}</li>
+            </ul>
+            <p class="workbench-result" :class="{ 'workbench-error': turn.status === 'failed' }">
+              {{ stages[turn.status] }}{{ turn.error ? ' · ' + turn.error : '' }}
+            </p>
+          </section>
           <p v-if="idea" class="workbench-message">{{ idea }}</p>
           <ul v-if="sentAttachments.length" class="workbench-attachments workbench-sent-attachments" aria-label="已提交附件">
             <li v-for="(file, index) in sentAttachments" :key="index" :title="file.name">{{ file.name }}</li>

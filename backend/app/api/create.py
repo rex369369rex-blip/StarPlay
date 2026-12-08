@@ -8,7 +8,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as FormUpload
 
 from ..schemas.create import (
-    CreateTaskRequest, CreateTaskResponse, CreateTaskStatusResponse, PublishGameRequest, PublishGameResponse, WorkResponse,
+    ConversationResponse, ConversationTurnResponse, CreateTaskRequest, CreateTaskResponse,
+    CreateTaskStatusResponse, PublishGameRequest, PublishGameResponse, WorkResponse,
 )
 from ..agent.tools.uploads import IMAGE_EXTENSIONS, attachment_limit
 from ..services import create
@@ -19,6 +20,15 @@ from ..utils.auth import get_current_user_id, require_same_origin
 
 router = APIRouter(prefix="/api/create/tasks", tags=["create"])
 Creator = Annotated[str, Depends(get_current_user_id)]
+
+
+@router.get("/me/conversations")
+def list_conversations(
+    user_id: Creator, response: Response, limit: Annotated[int, Query(ge=1, le=60)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[ConversationResponse]:
+    response.headers["Cache-Control"] = "no-store"
+    return create.list_conversations(user_id, limit, offset)
 
 
 @router.get("/me/works")
@@ -64,6 +74,12 @@ async def submit_task(request: Request, background: BackgroundTasks, user_id: Cr
 def get_task(task_id: UUID, response: Response, user_id: Creator) -> CreateTaskStatusResponse:
     response.headers["Cache-Control"] = "no-store"
     return create.get_task_status(str(task_id), user_id)
+
+
+@router.get("/{task_id}/conversation")
+def get_conversation(task_id: UUID, response: Response, user_id: Creator) -> list[ConversationTurnResponse]:
+    response.headers["Cache-Control"] = "no-store"
+    return create.get_conversation_turns(str(task_id), user_id)
 
 
 @router.get("/{task_id}/events")

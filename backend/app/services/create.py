@@ -16,7 +16,7 @@ from ..core.game_storage import GAME_BUCKET, PREVIEW_BUCKET, get_internal_storag
 from ..models.create import GameVersion
 from ..repositories import create as repository
 from ..schemas.create import (
-    CreateTaskRequest, CreateTaskStatusResponse, DraftGameResponse, PublishGameRequest,
+    ConversationResponse, ConversationTurnResponse, CreateTaskRequest, CreateTaskStatusResponse, DraftGameResponse, PublishGameRequest,
     PublishGameResponse, SavePreviewRequest, WorkResponse,
 )
 from .exceptions import ServiceError
@@ -128,6 +128,26 @@ def get_task_record(task_id: str, user_id: str):
     if result is None:
         raise ServiceError(404, "生成任务不存在。")
     return result
+
+
+def list_conversations(user_id: str, limit: int, offset: int) -> list[ConversationResponse]:
+    """返回会话首条创意及最近任务。"""
+    return [
+        ConversationResponse(conversation_id=conversation_id, task_id=task_id, title=idea)
+        for conversation_id, task_id, idea in repository.list_conversations(user_id, limit, offset)
+    ]
+
+
+def get_conversation_turns(task_id: str, user_id: str) -> list[ConversationTurnResponse]:
+    """复用任务归属校验，仅返回聊天中可见的字段。"""
+    task, _ = get_task_record(task_id, user_id)
+    return [
+        ConversationTurnResponse(
+            task_id=turn.id, idea=turn.idea, status=turn.status, error=turn.error,
+            attachments=[attachment["name"] for attachment in (prompt or {}).get("attachments", [])],
+        )
+        for turn, prompt in repository.get_conversation_turns(task.conversation_id or task.id, user_id)
+    ]
 
 
 def get_task_status(task_id: str, user_id: str) -> CreateTaskStatusResponse:

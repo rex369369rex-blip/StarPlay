@@ -38,6 +38,14 @@ export function fetchMyWorks(limit, offset) {
   return request('/me/works?' + new URLSearchParams({ limit, offset }))
 }
 
+export function fetchConversations(limit, offset) {
+  return request('/me/conversations?' + new URLSearchParams({ limit, offset }))
+}
+
+export function fetchConversation(taskId, signal) {
+  return request('/' + encodeURIComponent(taskId) + '/conversation', { signal })
+}
+
 export async function streamCreation(id, lastId, signal, onEvent) {
   const response = await sessionFetch('/api/create/tasks/' + encodeURIComponent(id) + '/events', {
     signal,
