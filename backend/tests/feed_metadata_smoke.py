@@ -55,7 +55,12 @@ def main():
     assert not cache.exists(key(slugs[1]))
     cache.delete(key(slugs[9]))
     cache.delete(key(slugs[99]))
-    page = call("feed/hot", as_of=pages[0]["as_of"], offset=0, limit=10)
+    def rolling_page(**kwargs):
+        return call("feed/hot", as_of=pages[0]["as_of"], offset=0, limit=10, **kwargs)
+
+    eventually(lambda: [item["slug"] for item in rolling_page()["items"]] == [slugs[0], *slugs[2:11]])
+    eventually(lambda: any(item["description"] == "Refreshed metadata" for item in rolling_page()["items"]))
+    page = rolling_page()
     assert page["items"][0]["title"] == "Test game 0" and page["items"][0]["play_count"] == 0
     assert slugs[1] not in [item["slug"] for item in page["items"]]
     assert len(page["items"]) == 10 and page["items"][-1]["slug"] == slugs[10]
@@ -68,7 +73,7 @@ def main():
     call("auth/register", method="POST", body=credentials, status=201)
     token = call("auth/login", method="POST", body=credentials)["access_token"]
     call(f"games/{slugs[0]}/favorite", method="PUT", body={"favorited": True}, token=token)
-    signed_in = call("feed/hot", as_of=pages[0]["as_of"], offset=0, limit=10, token=token)
+    signed_in = rolling_page(token=token)
     assert signed_in["items"][0]["favorited"] is True
     assert signed_in["items"][0]["play_count"] == 7
     assert page["items"][0]["favorited"] is False
@@ -76,7 +81,8 @@ def main():
     # Fail only the metadata cache while the Redis rank snapshot remains available.
     cache.execute_command("ACL", "SETUSER", "default", "-mget")
     try:
-        degraded = call("feed/hot", as_of=pages[0]["as_of"], offset=0, limit=10)
+        eventually(lambda: rolling_page()["items"][0]["title"] == "New title")
+        degraded = rolling_page()
         assert degraded["source"] == "rolling"
         assert degraded["items"][0]["title"] == "New title"
         assert degraded["items"][0]["play_count"] == 7
@@ -90,7 +96,24 @@ def main():
         with ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(lambda _: feed.prewarm_metadata(page_metadata, None), range(12)))
         assert load.call_count == 1
-    print("Feed metadata smoke passed: capped warmup, singleflight, hits, partial misses, visibility and Redis fallback")
+
+    first, second = slugs[80:82]
+    with patch.object(cache, "mget", wraps=cache.mget) as mget, patch.object(game_metadata, "monotonic") as clock:
+        clock.return_value = 100
+        assert first in game_metadata.read_metadata([first])
+        clock.return_value = 101
+        assert set(game_metadata.read_metadata([first, second])) == {first, second}
+        mget.assert_called_with([key(second)])
+        clock.return_value = 104.99
+        assert first in game_metadata.read_metadata([first])
+        assert mget.call_count == 2
+        clock.return_value = 105
+        assert first in game_metadata.read_metadata([first])
+        assert mget.call_count == 3
+        game_metadata.delete_metadata(first)
+        assert not game_metadata.read_metadata([first])
+        assert mget.call_count == 4
+    print("Feed metadata smoke passed: 5s local TTL, Redis batching and fallback, warmup, singleflight and visibility")
 
 
 if __name__ == "__main__":

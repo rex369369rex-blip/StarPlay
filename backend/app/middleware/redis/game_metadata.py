@@ -1,5 +1,8 @@
 import logging
+from collections import OrderedDict
 from random import randint
+from threading import Lock
+from time import monotonic
 
 from pydantic import ValidationError
 
@@ -10,6 +13,10 @@ from .client import get_heat_redis
 logger = logging.getLogger(__name__)
 TTL_SECONDS = 300
 TTL_JITTER_SECONDS = 30
+LOCAL_TTL_SECONDS = 5
+LOCAL_MAX_ENTRIES = 1024
+local_cache: OrderedDict[str, tuple[float, GameMetadata]] = OrderedDict()
+local_cache_lock = Lock()
 
 
 def metadata_key(slug: str) -> str:
@@ -17,15 +24,32 @@ def metadata_key(slug: str) -> str:
 
 
 def delete_metadata(slug: str) -> None:
-    get_heat_redis().delete(metadata_key(slug))
+    try:
+        get_heat_redis().delete(metadata_key(slug))
+    finally:
+        with local_cache_lock:
+            local_cache.pop(slug, None)
 
 
 def read_metadata(slugs: list[str]) -> dict[str, GameMetadata]:
-    if not slugs:
-        return {}
-    values = get_heat_redis().mget([metadata_key(slug) for slug in slugs])
+    now = monotonic()
     found = {}
-    for slug, value in zip(slugs, values):
+    missing = []
+    with local_cache_lock:
+        for slug in slugs:
+            entry = local_cache.get(slug)
+            if entry is not None and entry[0] > now:
+                local_cache.move_to_end(slug)
+                found[slug] = entry[1]
+            else:
+                local_cache.pop(slug, None)
+                missing.append(slug)
+
+    if not missing:
+        return found
+    values = get_heat_redis().mget([metadata_key(slug) for slug in missing])
+    loaded = {}
+    for slug, value in zip(missing, values):
         if value is None:
             continue
         try:
@@ -34,8 +58,17 @@ def read_metadata(slugs: list[str]) -> dict[str, GameMetadata]:
             logger.warning("Invalid game metadata cache entry for %s", slug)
             continue
         if metadata.slug == slug:
-            found[slug] = metadata
-    return found
+            loaded[slug] = metadata
+    expires_at = now + LOCAL_TTL_SECONDS
+    with local_cache_lock:
+        for slug, metadata in loaded.items():
+            current = local_cache.get(slug)
+            if current is None or current[0] < expires_at:
+                local_cache[slug] = (expires_at, metadata)
+                local_cache.move_to_end(slug)
+        while len(local_cache) > LOCAL_MAX_ENTRIES:
+            local_cache.popitem(last=False)
+    return found | loaded
 
 
 def write_metadata(entries: dict[str, GameMetadata]) -> None:
