@@ -1,4 +1,5 @@
 import os
+from functools import cache
 from urllib.parse import urlsplit
 
 from minio import Minio
@@ -6,6 +7,11 @@ from minio import Minio
 
 GAME_BUCKET = "games"
 PREVIEW_BUCKET = "game-previews"
+
+
+@cache
+def get_internal_storage() -> Minio:
+    return create_game_storage(os.environ["MINIO_INTERNAL_ORIGIN"])
 
 
 def create_game_storage(origin: str) -> Minio:

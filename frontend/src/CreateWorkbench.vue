@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { checkPreview, fetchCreation, publishCreation, submitCreation } from './create'
+import { checkPreview, publishCreation, streamCreation, submitCreation } from './create'
 import PublishGameForm from './PublishGameForm.vue'
 
 const props = defineProps({ user: { type: Object, required: true } })
@@ -19,6 +19,8 @@ const composer = ref(null)
 const chat = ref(null)
 const releaseForm = ref(null)
 let timer
+let subscription
+let cursor = ''
 let disposed = false
 
 const isRunning = computed(() => ['pending', 'generating'].includes(task.value?.status))
@@ -31,6 +33,7 @@ const stages = {
   generating: '正在生成',
   planning: '正在策划',
   writing: '正在写代码',
+  testing: '正在测试',
   reviewing: '正在审核',
   preparing_preview: '正在准备预览',
   preview_ready: '预览已就绪',
@@ -40,15 +43,20 @@ const stages = {
 const completedStages = {
   planning: '策划完成',
   writing: '代码已生成',
+  testing: '测试通过',
   reviewing: '审核通过',
   preparing_preview: '预览已就绪',
 }
 const statusLabel = computed(() => stages[task.value?.status] || '等待预览')
 const progress = computed(() => {
   const summary = task.value?.progress?.map((step) => ({
-    label: step.state === 'done' ? completedStages[step.stage] : stages[step.stage], state: step.state,
+    label: step.state === 'failed' && step.stage === 'testing' ? '测试未通过'
+      : step.state === 'failed' && step.stage === 'reviewing' ? '审核未通过'
+      : step.state === 'done' ? completedStages[step.stage]
+      : step.stage === 'writing' && step.attempt ? '正在修复代码（第 ' + step.attempt + ' 次）' : stages[step.stage],
+    state: step.state,
   })).filter((step) => step.label)
-  if (summary?.length && (isRunning.value || hasDraft.value)) return summary
+  if (summary?.length) return summary
   if (!task.value) return []
   return [{ label: statusLabel.value, state: isRunning.value ? 'active' : task.value.status }]
 })
@@ -64,6 +72,8 @@ function remember() {
 
 function reset() {
   clearTimeout(timer)
+  subscription?.abort()
+  cursor = ''
   task.value = null
   idea.value = ''
   input.value = ''
@@ -92,40 +102,59 @@ async function loadPreview(snapshot) {
   }
 }
 
-async function refreshTask(id, { reloadPreview = false } = {}) {
+async function connectTask(id, { reloadPreview = false, retries = 0 } = {}) {
   clearTimeout(timer)
+  subscription?.abort()
+  const connection = new AbortController()
+  subscription = connection
   statusError.value = ''
+  let terminal = false
   try {
-    const result = await fetchCreation(id)
-    if (disposed || task.value?.task_id !== id) return
-    task.value = result
-    if (result.status === 'preview_ready' && (!previewUrl.value || reloadPreview)) {
-      await loadPreview(result)
-    }
-    if (!disposed && task.value?.task_id === id && isRunning.value) {
-      timer = setTimeout(() => refreshTask(id), 1500)
-    }
+    await streamCreation(id, cursor, connection.signal, async (event, data, eventId) => {
+      if (connection.signal.aborted || disposed || task.value?.task_id !== id) return
+      if (event === 'stream_error') {
+        throw Object.assign(new Error(data.error), { status: data.retryable ? 503 : 404 })
+      }
+      if (event === 'stage') {
+        const steps = [...(task.value.progress || [])]
+        const index = steps.findIndex((step) => step.stage === data.stage && step.attempt === data.attempt)
+        if (index < 0) steps.push(data)
+        else steps[index] = data
+        task.value = { ...task.value, status: 'generating', progress: steps }
+      } else if (['preview_ready', 'failed', 'published'].includes(event)) {
+        terminal = true
+        task.value = { ...task.value, ...data }
+        if (event === 'preview_ready' && (!previewUrl.value || reloadPreview)) await loadPreview(data)
+      }
+      if (eventId) cursor = eventId
+    })
+    if (!terminal) throw new Error('生成进度连接已断开。')
   } catch (error) {
-    if (!disposed && task.value?.task_id === id) statusError.value = error.message
+    if (connection.signal.aborted || disposed || task.value?.task_id !== id) return
+    if (retries < 4 && (!error.status || error.status >= 500)) {
+      timer = setTimeout(() => connectTask(id, { reloadPreview, retries: retries + 1 }), 800 * (retries + 1))
+    } else {
+      statusError.value = error.message
+    }
   }
 }
 
 async function start(text) {
   const prompt = text.trim()
   if (!prompt || busy.value || isRunning.value) return
-  // A network error while polling can leave the task running on the server.
+  // A disconnected stream can leave the task running on the server.
   if (task.value && !['failed', 'published', 'preview_ready'].includes(task.value.status)) return
   const previousTask = task.value
   busy.value = true
   submitError.value = ''
   try {
-    const created = await submitCreation(prompt)
+    const created = await submitCreation(prompt, task.value?.conversation_id)
     if (disposed) return
     reset()
     idea.value = prompt
     task.value = created
     remember()
-    void refreshTask(created.task_id)
+    void connectTask(created.task_id)
   } catch (error) {
     if (!disposed && task.value === previousTask) {
       input.value = prompt
@@ -140,7 +169,7 @@ async function publish(metadata) {
   const id = task.value.task_id
   const result = await publishCreation(id, metadata)
   if (!disposed && task.value?.task_id === id) {
-    task.value = { ...task.value, ...result, progress: null }
+    task.value = { ...task.value, ...result }
   }
 }
 
@@ -151,7 +180,7 @@ onMounted(() => {
     if (!saved?.id) return
     task.value = { task_id: saved.id }
     idea.value = saved.idea || ''
-    void refreshTask(saved.id)
+    void connectTask(saved.id)
   } catch {
     // An invalid or unavailable saved task is equivalent to an empty workbench.
   }
@@ -159,6 +188,7 @@ onMounted(() => {
 onUnmounted(() => {
   disposed = true
   clearTimeout(timer)
+  subscription?.abort()
 })
 </script>
 
@@ -187,7 +217,7 @@ onUnmounted(() => {
           </ol>
           <div v-if="statusError || task.status === 'failed'" class="workbench-result workbench-error" role="alert">
             <p>{{ statusError || task.error || '游戏生成失败，请重新提交创意。' }}</p>
-            <button v-if="statusError" class="workbench-button" type="button" @click="refreshTask(task.task_id)">重新查询</button>
+            <button v-if="statusError" class="workbench-button" type="button" @click="connectTask(task.task_id)">重新连接</button>
             <button v-else class="workbench-button" type="button" :disabled="busy || !idea" @click="start(idea)">重新生成</button>
           </div>
           <p v-else-if="hasDraft && previewUrl" class="workbench-result">游戏已生成。请在预览区试玩，满意后确认发布。</p>
@@ -214,7 +244,7 @@ onUnmounted(() => {
         <h2 id="workbench-preview-title">游戏预览</h2>
         <div class="workbench-toolbar">
           <button class="workbench-button" type="button" :disabled="!hasDraft || previewLoading"
-            @click="refreshTask(task.task_id, { reloadPreview: true })">↻ 重新加载</button>
+            @click="connectTask(task.task_id, { reloadPreview: true })">↻ 重新加载</button>
           <button class="workbench-button workbench-primary" type="button" :disabled="!hasDraft || !previewUrl"
             @click="releaseForm?.open()">发布游戏</button>
         </div>

@@ -1,13 +1,15 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Request, Response, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
 from ..schemas.create import (
     CreateTaskRequest, CreateTaskResponse, CreateTaskStatusResponse, PublishGameRequest, PublishGameResponse,
 )
 from ..services import create
+from ..services.create_events import events
 from ..services.exceptions import ServiceError
 from ..utils.auth import get_current_user_id, require_same_origin
 
@@ -18,15 +20,28 @@ Creator = Annotated[str, Depends(get_current_user_id)]
 
 @router.post("", status_code=202, dependencies=[Depends(require_same_origin)])
 def submit_task(body: CreateTaskRequest, background: BackgroundTasks, user_id: Creator) -> CreateTaskResponse:
-    task_id, directory = create.prepare_task(user_id, body.idea)
-    background.add_task(create.run_task, task_id, body.idea, directory)
-    return CreateTaskResponse(task_id=task_id)
+    conversation = str(body.conversation_id) if body.conversation_id else None
+    task_id, conversation_id, directory = create.prepare_task(user_id, body.idea, conversation)
+    background.add_task(create.run_task, task_id, conversation_id, body.idea, directory)
+    return CreateTaskResponse(task_id=task_id, conversation_id=conversation_id)
 
 
 @router.get("/{task_id}")
 def get_task(task_id: UUID, response: Response, user_id: Creator) -> CreateTaskStatusResponse:
     response.headers["Cache-Control"] = "no-store"
     return create.get_task_status(str(task_id), user_id)
+
+
+@router.get("/{task_id}/events")
+def stream_task(
+    task_id: UUID, user_id: Creator,
+    last_event_id: Annotated[int, Header(ge=0, le=2**64 - 1)] = 0,
+) -> StreamingResponse:
+    create.get_task_record(str(task_id), user_id)
+    return StreamingResponse(
+        events(str(task_id), user_id, last_event_id), media_type="text/event-stream",
+        headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/{task_id}/publish", dependencies=[Depends(require_same_origin)])

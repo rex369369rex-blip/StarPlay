@@ -40,6 +40,18 @@ def initialize_database() -> None:
                 WHERE slug IN ('starport-courier', 'library-night-watch', 'apex-coast')
                   AND entry_object_key IS NULL
             """)
-            connection.exec_driver_sql((SQL_DIRECTORY / "create.sql").read_text(encoding="utf-8"))
+            for statement in (SQL_DIRECTORY / "create.sql").read_text(encoding="utf-8").split(";"):
+                if statement.strip():
+                    connection.exec_driver_sql(statement)
+            task_columns = set(connection.exec_driver_sql("""
+                SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'generation_tasks'
+            """).scalars())
+            if "conversation_id" not in task_columns:
+                connection.exec_driver_sql("""
+                    ALTER TABLE generation_tasks ADD COLUMN conversation_id CHAR(36)
+                    CHARACTER SET ascii COLLATE ascii_bin NULL,
+                    ADD FOREIGN KEY (conversation_id) REFERENCES generation_tasks(id)
+                """)
         finally:
             connection.exec_driver_sql(f"SELECT RELEASE_LOCK({lock})")

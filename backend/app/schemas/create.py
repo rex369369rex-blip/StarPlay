@@ -6,20 +6,31 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 class CreateTaskRequest(BaseModel):
     idea: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    conversation_id: UUID | None = None
 
 
 class CreateTaskResponse(BaseModel):
     task_id: UUID
+    conversation_id: UUID | None = None
     status: Literal["pending"] = "pending"
+
+
+class DraftGameResponse(BaseModel):
+    title: str
+    description: str
+    cover_url: str
+    tags: list[str]
 
 
 class CreateTaskStatusResponse(BaseModel):
     task_id: UUID
+    conversation_id: UUID
     status: Literal["pending", "generating", "preview_ready", "published", "failed"]
     game_slug: str | None = None
     preview_url: str | None = None
     expires_in: int | None = None
     error: str | None = None
+    draft: DraftGameResponse | None = None
 
 
 class PublishGameResponse(BaseModel):

@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 import jwt
@@ -8,9 +9,11 @@ from .core.auth_config import AuthSettings
 from .core.db_config import get_db_engine
 from .core.game_heat import get_heat_weights
 from .middleware.redis.client import create_session_redis
-from .repositories.create import fail_interrupted_tasks
+from .agent.workflow.graph import checkpoint_database
+from .repositories.create import interrupted_tasks
 from .repositories.database_init import initialize_database
 from .services.google_login import JWKS_URL, GoogleLogin
+from .services.create import recover_task
 from .utils.exception_handlers import register_exception_handlers
 
 
@@ -28,8 +31,12 @@ async def lifespan(app: FastAPI):
     try:
         app.state.redis.ping()
         initialize_database()
-        fail_interrupted_tasks()
-        yield
+        checkpoint_database()
+        recoveries = [asyncio.create_task(asyncio.to_thread(recover_task, task)) for task in interrupted_tasks()]
+        try:
+            yield
+        finally:
+            await asyncio.gather(*recoveries, return_exceptions=True)
     finally:
         app.state.redis.close()
         get_db_engine().dispose()

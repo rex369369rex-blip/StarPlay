@@ -98,6 +98,27 @@ services:
       timeout: 5s
       retries: 20
 
+  create-browser:
+    build: ./deploy/create-browser
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,exec,nosuid,size=512m
+      - /home/pwuser:rw,nosuid,size=128m,uid=1000,gid=1000
+    shm_size: 192m
+    mem_limit: 768m
+    pids_limit: 512
+    volumes:
+      - create-browser-socket:/create-browser
+    healthcheck:
+      test: [CMD, python, -c, "from pathlib import Path; raise SystemExit(not Path('/create-browser/browser.sock').is_socket())"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
   backend:
     build: ./backend
     environment:
@@ -105,12 +126,19 @@ services:
       MINIO_INTERNAL_ORIGIN: http://minio:9000
       GAME_ASSET_ORIGIN: ${GAME_ASSET_ORIGIN:-http://127.0.0.1:8081}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      CREATE_CHECKPOINT_DB: /create-state/checkpoints.sqlite
+      CREATE_SUMMARY_TOKENS: ${CREATE_SUMMARY_TOKENS:-2000}
       REDIS_URL: redis://redis:6379/0
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Set AUTH_JWT_SECRET in .env}
       AUTH_ORIGIN: ${AUTH_ORIGIN:-http://localhost:8080}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+    volumes:
+      - create-checkpoints:/create-state
+      - create-browser-socket:/create-browser:ro
     depends_on:
+      create-browser:
+        condition: service_healthy
       mysql:
         condition: service_healthy
       redis:
@@ -157,6 +185,8 @@ services:
         condition: service_healthy
 
 volumes:
+  create-checkpoints:
+  create-browser-socket:
   minio-data:
   mysql-data:
   redis-data:

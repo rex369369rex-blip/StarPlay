@@ -17,13 +17,45 @@ async function request(path = '', options) {
   return data
 }
 
-export function submitCreation(idea) {
+export function submitCreation(idea, conversationId) {
   return request('', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idea }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idea, conversation_id: conversationId }),
   })
 }
 
-export const fetchCreation = (id) => request('/' + encodeURIComponent(id))
+export async function streamCreation(id, lastId, signal, onEvent) {
+  const response = await sessionFetch('/api/create/tasks/' + encodeURIComponent(id) + '/events', {
+    signal,
+    headers: { Accept: 'text/event-stream', ...(lastId && { 'Last-Event-ID': lastId }) },
+  })
+  if (!response.ok || !response.body || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) {
+    const details = await response.json().catch(() => null)
+    throw new AuthError(details?.detail || '无法连接生成进度。', response.status)
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) return
+      buffer += value
+      let boundary
+      while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+        const block = buffer.slice(0, boundary)
+        buffer = buffer.slice(boundary + 2)
+        const fields = Object.fromEntries(block.split('\n').filter((line) => /^[a-z]+:/.test(line)).map((line) => {
+          const at = line.indexOf(':')
+          return [line.slice(0, at), line.slice(at + 1).trimStart()]
+        }))
+        if (fields.event && fields.data) await onEvent(fields.event, JSON.parse(fields.data), fields.id)
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
+}
 
 export function publishCreation(id, metadata) {
   return request('/' + encodeURIComponent(id) + '/publish', { method: 'POST', body: metadata })
