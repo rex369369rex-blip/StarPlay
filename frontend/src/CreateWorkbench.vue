@@ -57,7 +57,8 @@ const completedStages = {
 const statusLabel = computed(() => stages[task.value?.status] || '等待预览')
 const progress = computed(() => {
   const summary = task.value?.progress?.map((step) => ({
-    label: step.state === 'failed' && step.stage === 'testing' ? '测试未通过'
+    label: step.state === 'skipped' && step.stage === 'testing' ? '测试环境不可用，转入代码审核'
+      : step.state === 'failed' && step.stage === 'testing' ? '测试未通过'
       : step.state === 'failed' && step.stage === 'reviewing' ? '审核未通过'
       : step.state === 'done' ? completedStages[step.stage]
       : step.stage === 'writing' && step.attempt ? '正在修复代码（第 ' + step.attempt + ' 次）' : stages[step.stage],

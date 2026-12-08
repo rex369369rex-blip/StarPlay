@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -13,10 +15,10 @@ from sqlalchemy.orm import Session
 from app.agent.memory.store import get_memory, get_memory_redis
 from app.agent.models.deepseek import CreationModel, GenerationError
 from app.agent.workflow.graph import execute_graph
+from app.agent.tools import runtime
 from app.core.db_config import get_db_engine
 from app.models.users import User
 from app.repositories import create as repository
-from app.services.create import save_preview
 from app.services.create_events import events
 
 
@@ -35,6 +37,63 @@ class Interrupted(BaseException):
     pass
 
 
+def assert_tool_error(action, code):
+    try:
+        action()
+    except runtime.ToolError as error:
+        assert error.code == code, error.as_dict()
+    else:
+        raise AssertionError(f"Expected {code}")
+
+
+def check_runtime():
+    with TemporaryDirectory() as folder:
+        tools = runtime.ToolRuntime("runtime-test", Path(folder))
+        assert_tool_error(lambda: tools.invoke("planner", "write_file", {}), "forbidden")
+        assert_tool_error(lambda: tools.invoke("coder", "missing", {}), "unavailable")
+        assert_tool_error(lambda: tools.invoke("coder", "write_file", {
+            "path": "../index.html", "content": "test",
+        }), "invalid_arguments")
+        assert_tool_error(lambda: tools.invoke("coder", "read_file", {
+            "path": "index.html", "offset": "0",
+        }), "invalid_arguments")
+        full = "大型结果" * 5000
+        reference = tools.context_result(full, "大结果摘要")
+        assert set(reference) == {"summary", "path"}
+        chunks = []
+        offset = 0
+        while offset is not None:
+            part = tools.invoke("reviewer", "read_file", {"path": reference["path"], "offset": offset})
+            chunks.append(part["content"])
+            offset = part["next_offset"]
+        assert "".join(chunks) == full
+
+        processes = []
+        popen = subprocess.Popen
+        def sleeping_worker(command, **options):
+            worker = popen([sys.executable, "-c", "import time; time.sleep(30)"], **options)
+            processes.append(worker)
+            return worker
+
+        with patch.object(runtime.subprocess, "Popen", sleeping_worker):
+            assert_tool_error(lambda: runtime.execute("read_file", {}, Path(folder), "test", 0.2), "timeout")
+        assert processes[0].poll() is not None
+
+    with patch.object(runtime, "monotonic", return_value=10) as clock:
+        for _ in range(3):
+            runtime.finish_circuit("smoke-probe", runtime.enter_circuit("smoke-probe"), False)
+        assert_tool_error(lambda: runtime.enter_circuit("smoke-probe"), "circuit_open")
+        clock.return_value = 40
+        ticket = runtime.enter_circuit("smoke-probe")
+        assert_tool_error(lambda: runtime.enter_circuit("smoke-probe"), "circuit_open")
+        runtime.finish_circuit("smoke-probe", ticket, False)
+        assert_tool_error(lambda: runtime.enter_circuit("smoke-probe"), "circuit_open")
+        clock.return_value = 70
+        runtime.finish_circuit("smoke-probe", runtime.enter_circuit("smoke-probe"), True)
+        runtime.finish_circuit("smoke-probe", runtime.enter_circuit("smoke-probe"), True)
+    print("Role restrictions, parameter validation, pagination, process termination and half-open probes passed")
+
+
 def new_task(user_id, idea):
     task_id = str(uuid4())
     repository.create_task(task_id, user_id, idea)
@@ -49,7 +108,7 @@ async def collect(task_id, owner, cursor):
 def run(owner):
     recovered = new_task(owner, "恢复测试")
     times = {"coder": 0, "tester": 0}
-    from app.agent.tools.browser import run_browser
+    real_execute = runtime.execute
 
     def fixed_model(messages, *, max_tokens):
         instruction = messages[0]["content"]
@@ -63,25 +122,31 @@ def run(owner):
             return json.dumps({"html": html})
         return json.dumps({"approved": True, "reason": "审核通过"})
 
-    def browser_with_interruption(html, steps):
-        times["tester"] += 1
-        if times["tester"] == 1:
-            raise Interrupted
-        return run_browser(html, steps)
+    browser_handler = None
+    model_handler = fixed_model
 
-    with patch("app.agent.models.deepseek.complete", fixed_model), patch(
-        "app.agent.workflow.graph.run_browser", browser_with_interruption,
-    ):
+    def execute_tool(name, args, directory, task_id, timeout):
+        if name == "model":
+            return {"content": model_handler(args["messages"], max_tokens=args["max_tokens"]), "tool_calls": []}
+        if name == "playwright":
+            times["tester"] += 1
+            if times["tester"] == 1:
+                raise Interrupted
+            if browser_handler:
+                return browser_handler()
+        return real_execute(name, args, directory, task_id, timeout)
+
+    with patch.object(runtime, "execute", execute_tool):
         try:
             with TemporaryDirectory() as first:
-                execute_graph(recovered, recovered, "恢复测试", Path(first), save_preview)
+                execute_graph(recovered, recovered, "恢复测试", Path(first))
         except Interrupted:
             pass
         else:
             raise AssertionError("The first execution should be interrupted inside Tester")
         cursor = repository.stream_events(recovered, 0)[-1].id
         with TemporaryDirectory() as second:
-            execute_graph(recovered, recovered, "恢复测试", Path(second), save_preview)
+            execute_graph(recovered, recovered, "恢复测试", Path(second))
         assert times == {"coder": 2, "tester": 3}, times
         assert repository.get_task(recovered, owner)[0].status == "preview_ready"
         replayed = "".join(asyncio.run(collect(recovered, owner, cursor)))
@@ -89,29 +154,31 @@ def run(owner):
         assert '"attempt": 1' in replayed
         print("SQLite recovery in a new temporary directory, one repair, real browser and SSE replay passed")
 
-        model = CreationModel(recovered, recovered)
-        for index in range(12):
-            model.record_turn("memory-test", str(index), {"input": "星星" * 100}, {"output": index})
-        pending = get_memory(recovered, "memory-test")
-        assert len(pending["recent"]) == 10 and len(pending["pending"]) == 2
-        with patch.dict(os.environ, {"CREATE_SUMMARY_TOKENS": "1"}):
-            compressed = model.compact("memory-test")
+        with TemporaryDirectory() as workspace:
+            model = CreationModel(recovered, recovered, runtime.ToolRuntime(recovered, Path(workspace)))
+            for index in range(12):
+                model.record_turn("planner", f"memory-{index}", {"input": "星星" * 100}, {"output": index})
+            pending = get_memory(recovered, "planner")
+            assert len(pending["recent"]) == 10 and len(pending["pending"]) == 3
+            with patch.dict(os.environ, {"CREATE_SUMMARY_TOKENS": "1"}):
+                compressed = model.compact("planner")
         assert compressed["summary"] and not compressed["pending"] and len(compressed["recent"]) == 10
         redis = get_memory_redis()
-        key = f"create:memory:{recovered}:memory-test"
+        key = f"create:memory:{recovered}:planner"
         assert 86_390 <= redis.ttl(key) <= 86_400
         redis.delete(key)
-        assert get_memory(recovered, "memory-test") == compressed
-        assert len(repository.memory_events(recovered, "memory-test")) == 13
+        assert get_memory(recovered, "planner") == compressed
+        assert len(repository.memory_events(recovered, "planner")) == 14
         print("Ordered MySQL turns, 10-round window, summary and Redis reconstruction passed")
 
         exhausted = new_task(owner, "修复上限")
-        with patch("app.agent.workflow.graph.run_browser", return_value={"ok": False, "errors": ["expected"]}):
-            with TemporaryDirectory() as directory:
-                try:
-                    execute_graph(exhausted, exhausted, "修复上限", Path(directory), save_preview)
-                except GenerationError as error:
-                    repository.fail_task(exhausted, str(error))
+        browser_handler = lambda: {"ok": False, "errors": ["expected"]}
+        with TemporaryDirectory() as directory:
+            try:
+                execute_graph(exhausted, exhausted, "修复上限", Path(directory))
+            except GenerationError as error:
+                repository.fail_task(exhausted, str(error))
+        browser_handler = None
         rows = repository.stream_events(exhausted, 0)
         assert [event.payload["attempt"] for event in rows
                 if event.actor == "tester" and event.payload.get("state") == "failed"] == [0, 1, 2, 3]
@@ -123,17 +190,38 @@ def run(owner):
                 return json.dumps({"approved": False, "reason": "拒绝测试"})
             return fixed_model(messages, max_tokens=max_tokens)
 
-        with patch("app.agent.models.deepseek.complete", reject_review), TemporaryDirectory() as directory:
+        model_handler = reject_review
+        with TemporaryDirectory() as directory:
             try:
-                execute_graph(denied, denied, "审核拒绝", Path(directory), save_preview)
+                execute_graph(denied, denied, "审核拒绝", Path(directory))
             except GenerationError as error:
                 repository.fail_task(denied, str(error))
         task, game = repository.get_task(denied, owner)
         assert task.status == "failed" and "拒绝测试" in task.error and game is None
         print("Three-repair limit and reviewer rejection passed")
 
+        def timed_out():
+            raise runtime.ToolError("timeout", "injected deadline")
+
+        def verify_fallback(messages, *, max_tokens):
+            if "游戏审核 Agent" in messages[0]["content"]:
+                assert runtime.TEST_FALLBACK in messages[-1]["content"]
+            return fixed_model(messages, max_tokens=max_tokens)
+
+        browser_handler = timed_out
+        model_handler = verify_fallback
+        for expected in ("timeout", "timeout", "timeout", "circuit_open"):
+            degraded = new_task(owner, "测试工具降级")
+            with TemporaryDirectory() as directory:
+                execute_graph(degraded, degraded, "测试工具降级", Path(directory))
+            assert repository.get_event(degraded, "tester-0:playwright:error")["code"] == expected
+            assert repository.get_task(degraded, owner)[0].status == "preview_ready"
+            assert any(event.payload.get("state") == "skipped" for event in repository.stream_events(degraded, 0))
+        print("Playwright timeout and open circuit skip to review with the required fallback")
+
 
 if __name__ == "__main__":
+    check_runtime()
     owner = str(uuid4())
     with Session(get_db_engine()) as session, session.begin():
         session.add(User(id=owner, email=f"graph-{owner}@example.com"))

@@ -5,54 +5,61 @@ from urllib.request import Request, urlopen
 
 from ...repositories import create as repository
 from ..memory.store import get_memory, load_json, save_json
+from ..tools.runtime import REMOTE_TIMEOUT, ToolError, ToolRuntime
 
 
 class GenerationError(RuntimeError):
     """可向创作者展示的生成错误。"""
 
 
-def complete(messages: list[dict], *, max_tokens: int) -> str:
+def complete(messages: list[dict], *, max_tokens: int, tools: list[dict]) -> dict:
     body = json.dumps({
         "model": "deepseek-flash", "thinking": {"type": "disabled"},
         "messages": messages, "response_format": {"type": "json_object"},
         "max_tokens": max_tokens,
+        **({"tools": tools} if tools else {}),
     }, ensure_ascii=False).encode()
     request = Request("https://api.deepseek.com/chat/completions", data=body, headers={
         "Authorization": "Bearer " + os.environ["DEEPSEEK_API_KEY"].strip(), "Content-Type": "application/json",
     })
     try:
-        with urlopen(request, timeout=120) as response:
+        with urlopen(request, timeout=REMOTE_TIMEOUT) as response:
             choice = json.load(response)["choices"][0]
         if choice["finish_reason"] == "length":
-            raise GenerationError("模型输出超出长度限制，请尝试简化创意。")
-        return choice["message"]["content"] or ""
+            raise ToolError("invalid_result", "模型输出超出长度限制，请尝试简化创意。")
+        message = choice["message"]
+        return {"content": message.get("content") or "", "tool_calls": message.get("tool_calls") or []}
     except HTTPError as error:
         error.close()
-        raise GenerationError(f"DeepSeek 请求失败（HTTP {error.code}）。") from None
-    except (URLError, TimeoutError):
-        raise GenerationError("暂时无法连接 DeepSeek 或等待响应超时。") from None
+        status = error.code
+        code = "unavailable" if status in (401, 403, 429) or status >= 500 else "invalid_arguments"
+        raise ToolError(code, f"DeepSeek 请求失败（HTTP {status}）。") from None
+    except TimeoutError:
+        raise ToolError("timeout", "等待 DeepSeek 响应超时。") from None
+    except URLError as error:
+        code = "timeout" if isinstance(error.reason, TimeoutError) else "unavailable"
+        raise ToolError(code, "暂时无法连接 DeepSeek 或等待响应超时。") from None
     except (ValueError, KeyError, TypeError, IndexError):
-        raise GenerationError("DeepSeek 返回了无法识别的内容。") from None
+        raise ToolError("execution_error", "DeepSeek 返回了无法识别的内容。") from None
 
 
 class CreationModel:
-    def __init__(self, task_id: str, conversation: str) -> None:
+    def __init__(self, task_id: str, conversation: str, runtime: ToolRuntime) -> None:
         self.task_id = task_id
         self.conversation = conversation
+        self.runtime = runtime
 
-    def call(self, actor: str, run: str, messages: list[dict], max_tokens: int) -> dict:
+    def call(self, actor: str, run: str, messages: list[dict], max_tokens: int, *, allow_tools: bool = False) -> dict:
         result_key = f"{run}:model:output"
         existing = repository.get_event(self.task_id, result_key)
         if existing:
             response = existing["content"] if "content" in existing else load_json(existing["object_key"])["content"]
         else:
-            repository.append_event(self.task_id, f"{run}:model:input", actor, "model_input",
-                                    self.trace_payload(f"{run}-model-input", {"messages": messages}))
             try:
-                response = complete(messages, max_tokens=max_tokens)
-            except GenerationError as error:
-                repository.append_event(self.task_id, f"{run}:model:error", actor, "model_error", {"error": str(error)})
-                raise
+                response = self.complete_turn(actor, run, messages, max_tokens, allow_tools)
+            except ToolError as error:
+                repository.append_event(self.task_id, f"{run}:model:error", actor, "model_error", error.as_dict())
+                raise GenerationError(f"{actor} 模型调用失败（{error.code}）：{error}") from None
             repository.append_event(self.task_id, result_key, actor, "model_output",
                                     self.trace_payload(f"{run}-model-output", {"content": response}))
         try:
@@ -62,6 +69,50 @@ class CreationModel:
             return result
         except (ValueError, TypeError):
             raise GenerationError(f"{actor} 返回的 JSON 格式无效。") from None
+
+    def complete_turn(self, actor: str, run: str, messages: list[dict], max_tokens: int, allow_tools: bool) -> str:
+        messages = list(messages)
+        tools = self.runtime.model_tools(actor) if allow_tools else []
+        if tools:
+            messages[0] = {**messages[0], "content": messages[0]["content"] + (
+                "\n输入若包含 path 和 summary，可调用 read_file 读取该文件，按 next_offset 分页。"
+                "需要修改或审核完整代码时，请读取相关文件的全部页。"
+            )}
+        for index in range(24):
+            step = run if index == 0 else f"{run}-step-{index}"
+            repository.append_event(self.task_id, f"{step}:model:input", actor, "model_input",
+                                    self.trace_payload(f"{step}-model-input", {"messages": messages}))
+            message = self.runtime.invoke(actor, "model", {
+                "messages": messages, "max_tokens": max_tokens, "tools": tools,
+            })
+            calls = message["tool_calls"]
+            if not calls:
+                return message["content"]
+            repository.append_event(self.task_id, f"{step}:model:tools", actor, "model_output",
+                                    self.trace_payload(f"{step}-model-tools", message))
+            messages.append({"role": "assistant", "content": message["content"], "tool_calls": calls})
+            for number, call in enumerate(calls):
+                function = call.get("function", {})
+                name = function.get("name")
+                key = f"{step}:requested-tool:{number}"
+                try:
+                    if not tools or name != "read_file":
+                        raise ToolError("forbidden", "当前模型只能调用已公开的读文件工具。")
+                    try:
+                        arguments = json.loads(function.get("arguments", ""))
+                    except (ValueError, TypeError):
+                        raise ToolError("invalid_arguments", "工具参数须为 JSON。") from None
+                    repository.append_event(self.task_id, key + ":input", actor, "tool_input",
+                                            {"tool": name, "arguments": arguments})
+                    value = self.runtime.invoke(actor, name, arguments)
+                    result = self.runtime.context_result(value, "文件读取结果")
+                except ToolError as error:
+                    result = {"error": error.as_dict()}
+                kind = "tool_error" if "error" in result else "tool_output"
+                repository.append_event(self.task_id, key + ":output", actor, kind, result)
+                messages.append({"role": "tool", "tool_call_id": call["id"],
+                                 "content": json.dumps(result, ensure_ascii=False)})
+        raise ToolError("execution_error", "模型读取文件次数超过本轮限制。")
 
     def trace_payload(self, name: str, payload: dict) -> dict:
         if len(json.dumps(payload, ensure_ascii=False).encode()) > 32_768:
@@ -103,7 +154,7 @@ class CreationModel:
                 messages.extend(turn["messages"])
         content = json.dumps(node_input, ensure_ascii=False) if user_content is None else user_content
         messages.append({"role": "user", "content": content})
-        return self.call(actor, run, messages, max_tokens)
+        return self.call(actor, run, messages, max_tokens, allow_tools=True)
 
     def record_turn(self, actor: str, run: str, node_input: dict, node_output: dict) -> None:
         repository.append_event(self.task_id, f"{run}:turn", actor, "turn", {

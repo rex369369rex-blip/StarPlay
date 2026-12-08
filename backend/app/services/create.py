@@ -10,6 +10,7 @@ from minio.commonconfig import CopySource
 
 from ..agent.models.deepseek import GenerationError
 from ..agent.tools.attachments import persist_attachments, validate_attachments
+from ..agent.tools.runtime import ToolError
 from ..agent.workflow.graph import execute_graph
 from ..core.game_storage import GAME_BUCKET, PREVIEW_BUCKET, get_internal_storage
 from ..models.create import GameVersion
@@ -88,10 +89,10 @@ def run_task(task_id: str, conversation_id: str, idea: str, directory: Temporary
         try:
             if not resume and not repository.start_task(task_id):
                 return
-            execute_graph(task_id, conversation_id, idea, Path(path), save_preview)
-        except GenerationError as error:
+            execute_graph(task_id, conversation_id, idea, Path(path))
+        except (GenerationError, ToolError) as error:
             logger.warning("Game generation %s failed: %s", task_id, error)
-            repository.fail_task(task_id, str(error))
+            repository.fail_task(task_id, str(error)[:255])
         except Exception:
             logger.exception("Game generation %s failed", task_id)
             repository.fail_task(task_id, "游戏生成或草稿入库失败，请重新提交。")
