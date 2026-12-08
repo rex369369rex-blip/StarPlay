@@ -15,6 +15,7 @@ class CreateTaskRequest(BaseModel):
     conversation_id: UUID | None = None
     attachments: list[CreationAttachmentRequest] = Field(default_factory=list, max_length=3)
     source_task_id: UUID | None = None
+    reuse_attachments_from: UUID | None = None
 
 
 class CreateTaskResponse(BaseModel):

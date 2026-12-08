@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { checkPreview, publishCreation, streamCreation, submitCreation } from './create'
-import { maxAttachments, prepareAttachment } from './createAttachments'
+import { attachmentAccept, maxAttachments, prepareAttachment } from './createAttachments'
 import PublishGameForm from './PublishGameForm.vue'
 
 const props = defineProps({ user: { type: Object, required: true } })
@@ -176,7 +176,7 @@ async function connectTask(id, { reloadPreview = false, retries = 0 } = {}) {
   }
 }
 
-async function start(text, selected = attachments.value) {
+async function start(text, selected = attachments.value, reuseAttachmentsFrom) {
   const prompt = text.trim()
   if (!prompt || busy.value || isRunning.value || preparingAttachments.value) return
   // A disconnected stream can leave the task running on the server.
@@ -186,11 +186,12 @@ async function start(text, selected = attachments.value) {
   submitError.value = ''
   try {
     const source = hasDraft.value || isPublished.value ? task.value.task_id : task.value?.source_task_id
-    const created = await submitCreation(prompt, task.value?.conversation_id, selected, source)
+    const names = (reuseAttachmentsFrom ? sentAttachments.value : selected).map(({ name }) => ({ name }))
+    const created = await submitCreation(prompt, task.value?.conversation_id, selected, source, reuseAttachmentsFrom)
     if (disposed) return
     reset()
     idea.value = prompt
-    sentAttachments.value = selected
+    sentAttachments.value = names
     task.value = created
     if (source) history.replaceState(null, '', '/create?' + new URLSearchParams({ work: created.task_id }))
     remember()
@@ -232,7 +233,7 @@ onMounted(() => {
   task.value = { task_id: id }
   if (saved?.id === id) {
     idea.value = saved.idea || ''
-    sentAttachments.value = saved.attachments || []
+    sentAttachments.value = (saved.attachments || []).map(({ name }) => ({ name }))
   }
   void connectTask(id)
 })
@@ -273,7 +274,7 @@ onUnmounted(() => {
             <p>{{ statusError || task.error || '游戏生成失败，请重新提交创意。' }}</p>
             <button v-if="statusError" class="workbench-button" type="button" @click="connectTask(task.task_id)">重新连接</button>
             <button v-else class="workbench-button" type="button" :disabled="busy || !idea"
-              @click="start(idea, sentAttachments)">重新生成</button>
+              @click="start(idea, [], task.task_id)">重新生成</button>
           </div>
           <p v-else-if="hasDraft && previewUrl" class="workbench-result">游戏已生成。请在预览区试玩，满意后确认发布。</p>
           <p v-else-if="isPublished" class="workbench-result">
@@ -298,7 +299,7 @@ onUnmounted(() => {
           <div class="workbench-controls">
             <label class="workbench-button workbench-attachment-picker">
               {{ preparingAttachments ? '正在处理附件…' : '＋ 添加附件' }}
-              <input type="file" accept="image/*,.txt,.md,.json" multiple aria-label="添加图片或文本附件"
+              <input type="file" :accept="attachmentAccept" multiple aria-label="添加图片或文本附件"
                 :disabled="composerDisabled || preparingAttachments || attachments.length >= maxAttachments"
                 @change="addAttachments">
             </label>

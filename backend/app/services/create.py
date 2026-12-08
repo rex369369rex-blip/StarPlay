@@ -11,6 +11,7 @@ from minio.commonconfig import CopySource
 from ..agent.models.deepseek import GenerationError
 from ..agent.tools.attachments import persist_attachments, validate_attachments
 from ..agent.tools.runtime import ToolError
+from ..agent.tools.uploads import process_uploads
 from ..agent.workflow.graph import execute_graph
 from ..core.game_storage import GAME_BUCKET, PREVIEW_BUCKET, get_internal_storage
 from ..models.create import GameVersion
@@ -27,18 +28,27 @@ logger = logging.getLogger(__name__)
 MAX_COVER_BYTES = 900 * 1024
 
 
-def prepare_task(user_id: str, submission: CreateTaskRequest) -> tuple[str, str, TemporaryDirectory]:
+def prepare_task(
+    user_id: str, submission: CreateTaskRequest, uploads: list[tuple[str, bytes]] | None = None,
+) -> tuple[str, str, TemporaryDirectory]:
     """建库后创建独立目录，再由调用方安排后台执行。"""
     if not os.getenv("DEEPSEEK_API_KEY", "").strip():
         raise ServiceError(503, "游戏生成服务尚未配置 DeepSeek 密钥。")
     task_id = str(uuid4())
     conversation_id = str(submission.conversation_id) if submission.conversation_id else None
     source_task_id = str(submission.source_task_id) if submission.source_task_id else None
-    attachments = validate_attachments(submission.attachments)
+    reused = []
+    if submission.reuse_attachments_from:
+        if uploads or submission.attachments:
+            raise ServiceError(422, "请在上传新附件和重用上次附件之间选择一种。")
+        source = str(submission.reuse_attachments_from)
+        get_task_record(source, user_id)
+        reused = (repository.get_event(source, "prompt") or {}).get("attachments", [])
+    attachments = process_uploads(uploads) if uploads else validate_attachments(submission.attachments)
 
     def save_attachments() -> list[dict]:
         try:
-            return persist_attachments(task_id, attachments)
+            return reused or persist_attachments(task_id, attachments)
         except Exception as error:
             raise ServiceError(503, "暂时无法保存创作附件，请重试。") from error
 

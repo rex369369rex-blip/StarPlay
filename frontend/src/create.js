@@ -17,10 +17,20 @@ async function request(path = '', options) {
   return data
 }
 
-export function submitCreation(idea, conversationId, attachments = [], sourceTaskId) {
+export function submitCreation(idea, conversationId, attachments = [], sourceTaskId, reuseAttachmentsFrom) {
+  const data = { idea, conversation_id: conversationId, source_task_id: sourceTaskId,
+    reuse_attachments_from: reuseAttachmentsFrom }
+  if (attachments.length) {
+    const body = new FormData()
+    for (const [name, value] of Object.entries(data)) {
+      if (value) body.append(name, value)
+    }
+    for (const attachment of attachments) body.append('files', attachment.file, attachment.name)
+    return request('', { method: 'POST', body })
+  }
   return request('', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ idea, conversation_id: conversationId, attachments, source_task_id: sourceTaskId }),
+    body: JSON.stringify(data),
   })
 }
 
