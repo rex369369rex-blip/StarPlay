@@ -9,10 +9,10 @@
   :root { color-scheme: light; --bg:#f8f7f3; --rail:#efeee8; --panel:#fdfcf8; --ink:#252a25; --muted:#656c62; --line:#dedfd6; --green:#355440; --mint:#e8ede3; --accent:#f3b772; --danger:#a13d31; --mono:"IBM Plex Mono",Consolas,monospace; font:14px/1.55 "Instrument Sans","Microsoft YaHei","PingFang SC",sans-serif; }
   * { box-sizing:border-box }
   body { margin:0; color:var(--ink); background:var(--bg) }
-  button,textarea,select { font:inherit }
+  button,input,textarea,select { font:inherit }
   button { cursor:pointer }
   button:disabled { cursor:default; opacity:.48 }
-  button:focus-visible,select:focus-visible,textarea:focus-visible { outline:2px solid #5b816d; outline-offset:3px }
+  button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible { outline:2px solid #5b816d; outline-offset:3px }
   [hidden] { display:none !important }
   .sr-only { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
   .shell { display:grid; grid-template-columns: 210px minmax(320px, .86fr) minmax(410px, 1.14fr); height:100dvh; min-height:490px }
@@ -50,7 +50,7 @@
   .result p:last-child { margin-bottom:0 }
   .error { border-color:#efd3cc; background:#fbefeb; color:var(--danger) }
   .compose { padding:0 clamp(14px,2.6vw,37px) 18px; position:relative }
-  form { margin:auto; max-width:615px; border:1px solid #d7dcd1; border-radius:13px; background:var(--panel); padding:10px 10px 9px 13px; box-shadow:0 3px 11px #272f220a }
+  #composer { margin:auto; max-width:615px; border:1px solid #d7dcd1; border-radius:13px; background:var(--panel); padding:10px 10px 9px 13px; box-shadow:0 3px 11px #272f220a }
   textarea { width:100%; resize:vertical; min-height:48px; max-height:140px; border:0; background:transparent; color:var(--ink); border-radius:4px; padding:5px; outline-offset:-1px!important }
   .controls,.toolbar,.preview-heading { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
   .controls { justify-content:space-between; margin-top:4px }
@@ -77,11 +77,35 @@
   .state::before { content:""; width:6px; height:6px; border-radius:50%; background:#859087 }
   .state[data-state="ready"]::before,.state[data-state="published"]::before { background:#437852 }
   .state[data-state="failed"]::before { background:#b84b3a }
-  dialog { width:min(380px,calc(100% - 32px)); padding:21px; border:1px solid var(--line); border-radius:12px; background:var(--panel); color:var(--ink) }
+  dialog { width:min(790px,calc(100% - 32px)); max-height:calc(100dvh - 32px); padding:0; border:1px solid var(--line); border-radius:14px; background:var(--panel); color:var(--ink); box-shadow:0 24px 70px #17231d38 }
   dialog::backdrop { background:#17231db0 }
-  dialog h2 { font-size:18px; margin:0 0 8px }
-  dialog p { color:var(--muted); margin:0 0 20px }
-  .dialog-actions { display:flex; justify-content:flex-end; gap:8px }
+  .release-header { padding:20px 24px 15px; border-bottom:1px solid var(--line) }
+  .release-header h2 { font-size:21px; margin:0 0 3px }
+  .release-header p { color:var(--muted); margin:0; font-size:13px }
+  .release-body { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,.82fr); gap:24px; padding:20px 24px }
+  .release-fields { display:grid; gap:13px; align-content:start; min-width:0 }
+  .release-field { display:grid; gap:5px; min-width:0 }
+  .release-field label,.card-heading { font-size:13px; font-weight:700 }
+  .release-field input,.release-field textarea { width:100%; min-width:0; border:1px solid #d7dcd1; border-radius:8px; padding:7px 9px; background:#fffefa; color:var(--ink) }
+  .release-field textarea { min-height:78px }
+  .release-field input[type="file"] { padding:5px; color:var(--muted); font-size:12px }
+  .release-field input::file-selector-button { margin-right:7px; padding:4px 7px; font:inherit; color:var(--green); background:var(--mint); border:0; border-radius:4px; cursor:pointer }
+  .cover-tools { display:flex; gap:8px; align-items:center; justify-content:space-between }
+  .cover-error { margin:0; color:var(--danger); font-size:12px }
+  .card-heading { margin:0 0 7px }
+  .release-card { min-width:0; overflow:hidden; border:1px solid var(--line); border-radius:10px; background:#fffefa }
+  .card-cover { position:relative; display:grid; place-items:center; aspect-ratio:16/9; overflow:hidden; isolation:isolate; background:radial-gradient(ellipse at 71% 30%,#4b6a5d,transparent 57%),linear-gradient(145deg,#152e32,#233c36) }
+  .card-cover::before { content:""; position:absolute; inset:0; background:repeating-linear-gradient(0deg,transparent 0 21px,#bad5ad19 21px 22px),repeating-linear-gradient(90deg,transparent 0 21px,#bad5ad19 21px 22px) }
+  .card-cover::after { content:""; width:26%; aspect-ratio:1; border-radius:50%; background:radial-gradient(circle at 32% 27%,#ebd19b,#8bab84 46%,#334d43 74%); box-shadow:0 0 24px #e3c98445 }
+  .card-cover img { position:absolute; z-index:1; inset:0; width:100%; height:100%; object-fit:cover }
+  .card-info { padding:12px; overflow-wrap:anywhere }
+  .card-info h4 { margin:0 0 5px; font-size:15px }
+  .card-info p { color:var(--muted); font-size:12px; white-space:pre-wrap; margin:0 }
+  .card-tags { display:flex; flex-wrap:wrap; gap:5px; margin-top:8px }
+  .card-tags:empty { display:none }
+  .card-tags span { padding:2px 7px; border-radius:99px; background:var(--mint); color:var(--green); font-size:11px }
+  .dialog-actions { position:sticky; bottom:0; display:flex; justify-content:flex-end; gap:8px; padding:12px 24px; border-top:1px solid var(--line); background:var(--panel) }
+  @media(max-width:625px) { .release-body { grid-template-columns:1fr; gap:16px; padding:16px } .release-header,.dialog-actions { padding-inline:16px } }
   @media (max-width:1050px) { .shell { grid-template-columns:152px minmax(290px,.96fr) minmax(340px,1.04fr) } .rail { padding-inline:10px } }
   @media (max-width:810px) { .shell { grid-template-columns:minmax(270px,.92fr) minmax(310px,1.08fr); grid-template-rows:55px minmax(0,1fr) } .rail { grid-column:1/-1; display:flex; flex-direction:row; align-items:center; gap:8px; padding:0 12px; border-right:0; border-bottom:1px solid var(--line) } .brand { margin-right:auto; padding:0 } .new { margin:0; padding:5px 8px } .rail-label,.rail-foot { display:none } }
   @media (max-width:625px) { .shell { height:auto; min-height:100dvh; display:block } .rail { min-height:55px } .demo { max-width:142px } .top { min-height:49px } .chat { padding-block:17px; max-height:460px; min-height:225px } .hero { margin-top:22px } .preview { border-left:0; border-top:1px solid var(--line) } .stage { min-height:330px } .preview-main { padding-top:12px } }
@@ -158,12 +182,53 @@
     </div>
   </section>
 </main>
-<dialog id="confirm">
-  <h2>发布这款游戏？</h2>
-  <p>演示发布后，预览的状态会更新为「已发布」。</p>
-  <form method="dialog" class="dialog-actions">
-    <button class="button" value="cancel">取消</button>
-    <button class="button primary" value="publish">确认发布</button>
+<dialog id="confirm" aria-labelledby="release-title">
+  <header class="release-header">
+    <h2 id="release-title">发布游戏</h2>
+    <p>编辑玩家在首页看到的作品信息。</p>
+  </header>
+  <form id="release-form">
+    <div class="release-body">
+      <div class="release-fields">
+        <div class="release-field">
+          <label for="game-title">标题</label>
+          <input id="game-title" name="title" type="text" maxlength="100" required autofocus>
+        </div>
+        <div class="release-field">
+          <label for="game-description">简介</label>
+          <textarea id="game-description" name="description" rows="3" maxlength="500" required></textarea>
+        </div>
+        <div class="release-field">
+          <div class="cover-tools">
+            <label for="game-cover">封面</label>
+            <button class="button" id="restore-cover" type="button" hidden>恢复默认</button>
+          </div>
+          <input id="game-cover" type="file" accept="image/png,image/jpeg,image/webp,image/avif" aria-describedby="cover-help cover-error">
+          <span class="subtle" id="cover-help">选择图片可替换默认封面，预览按 16:9 裁切。</span>
+          <p class="cover-error" id="cover-error" role="alert" hidden></p>
+        </div>
+        <div class="release-field">
+          <label for="game-tags">标签</label>
+          <input id="game-tags" name="tags" type="text" placeholder="用逗号分隔标签" aria-describedby="tags-help">
+          <span class="subtle" id="tags-help">支持中文或英文逗号。</span>
+        </div>
+      </div>
+      <section aria-labelledby="card-heading">
+        <h3 class="card-heading" id="card-heading">作品卡片预览</h3>
+        <article class="release-card" id="release-card">
+          <div class="card-cover"><img alt="" hidden></div>
+          <div class="card-info">
+            <h4></h4>
+            <p></p>
+            <div class="card-tags" aria-label="游戏标签"></div>
+          </div>
+        </article>
+      </section>
+    </div>
+    <footer class="dialog-actions">
+      <button class="button" id="cancel-release" type="button">取消</button>
+      <button class="button primary" type="submit">确认发布</button>
+    </footer>
   </form>
 </dialog>
 
@@ -303,8 +368,72 @@
   ];
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve,ms));
   const gameDocument = '<!doctype html><html lang="zh-CN">' + byId('game').innerHTML + '</html>';
+  const defaultTitle = '星港采集站';
+  const defaultDescription = '驾驶飞船穿过星港，收集三枚星尘。支持方向键移动和点击目标格。';
+  const defaultTags = '太空，休闲';
   let revision = 0;
   let currentIdea = example;
+  let coverUrl = '';
+  let coverRevision = 0;
+  let releaseConfirmed = false;
+
+  function renderReleaseCard() {
+    const card = byId('release-card');
+    card.querySelector('h4').textContent = byId('game-title').value.trim() || '未填写标题';
+    card.querySelector('p').textContent = byId('game-description').value.trim();
+    const tags = new Set(byId('game-tags').value.split(/[,，、]/).map((tag) => tag.trim()).filter(Boolean));
+    const chips = [...tags].map((tag) => {
+      const chip = document.createElement('span');
+      chip.textContent = tag;
+      return chip;
+    });
+    card.querySelector('.card-tags').replaceChildren(...chips);
+    const cover = card.querySelector('img');
+    cover.hidden = !coverUrl;
+    if (coverUrl) cover.src = coverUrl;
+    else cover.removeAttribute('src');
+    byId('restore-cover').hidden = !coverUrl;
+  }
+
+  function clearCover() {
+    coverRevision++;
+    if (coverUrl) URL.revokeObjectURL(coverUrl);
+    coverUrl = '';
+    byId('game-cover').value = '';
+    byId('cover-error').hidden = true;
+    byId('release-form').querySelector('[type="submit"]').disabled = false;
+    renderReleaseCard();
+  }
+
+  async function changeCover() {
+    const input = byId('game-cover');
+    const file = input.files[0];
+    if (!file) return;
+    const selection = ++coverRevision;
+    const submit = byId('release-form').querySelector('[type="submit"]');
+    const error = byId('cover-error');
+    error.hidden = true;
+    submit.disabled = true;
+    const url = URL.createObjectURL(file);
+    try {
+      if (!/^image\/(png|jpeg|webp|avif)$/.test(file.type)) throw new Error('Unsupported cover');
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      if (selection !== coverRevision) return;
+      if (coverUrl) URL.revokeObjectURL(coverUrl);
+      coverUrl = url;
+      renderReleaseCard();
+    } catch {
+      if (selection !== coverRevision) return;
+      error.textContent = '无法读取这张封面，请选择 PNG、JPEG、WebP 或 AVIF 图片。';
+      error.hidden = false;
+      input.value = '';
+    } finally {
+      if (url !== coverUrl) URL.revokeObjectURL(url);
+      if (selection === coverRevision) submit.disabled = false;
+    }
+  }
 
   function setStatus(state) {
     const status = byId('state');
@@ -353,6 +482,7 @@
   }
 
   function showTurn(idea) {
+    clearCover();
     currentIdea = idea;
     byId('hero').hidden = true;
     byId('turn').hidden = false;
@@ -393,6 +523,8 @@
   byId('new').addEventListener('click', () => {
     revision++;
     currentIdea = '';
+    clearCover();
+    byId('result').replaceChildren();
     byId('demo').removeAttribute('aria-current');
     byId('turn').hidden = true;
     byId('hero').hidden = false;
@@ -427,12 +559,43 @@
     generate(currentIdea,'success');
   });
   byId('reload').addEventListener('click', openPreview);
-  byId('publish').addEventListener('click', () => byId('confirm').showModal());
+  byId('publish').addEventListener('click', () => {
+    releaseConfirmed = false;
+    byId('game-title').value = defaultTitle;
+    byId('game-title').setCustomValidity('');
+    byId('game-description').value = defaultDescription;
+    byId('game-description').setCustomValidity('');
+    byId('game-tags').value = defaultTags;
+    clearCover();
+    byId('confirm').showModal();
+  });
+  byId('release-form').addEventListener('input', (event) => {
+    if (event.target.type === 'file') return;
+    event.target.setCustomValidity('');
+    renderReleaseCard();
+  });
+  byId('game-cover').addEventListener('change', changeCover);
+  byId('restore-cover').addEventListener('click', clearCover);
+  byId('cancel-release').addEventListener('click', () => byId('confirm').close());
   byId('confirm').addEventListener('close', () => {
-    if (byId('confirm').returnValue !== 'publish') return;
-    byId('confirm').returnValue = '';
+    if (!releaseConfirmed) clearCover();
+  });
+  byId('release-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (byId('release-form').querySelector('[type="submit"]').disabled) return;
+    const title = byId('game-title');
+    const description = byId('game-description');
+    title.setCustomValidity(title.value.trim() ? '' : '请输入游戏标题。');
+    description.setCustomValidity(description.value.trim() ? '' : '请输入游戏简介。');
+    if (!event.currentTarget.reportValidity()) return;
+    releaseConfirmed = true;
+    const card = byId('release-card').cloneNode(true);
+    card.removeAttribute('id');
+    byId('confirm').close();
     setStatus('published');
     showResult('已完成模拟发布。');
+    byId('preview-note').textContent = title.value.trim();
+    byId('result').append(card);
   });
   showTurn(example);
   ready();
