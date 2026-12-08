@@ -46,7 +46,10 @@ VALUES
      '/library-cover.webp', JSON_ARRAY('互动剧情', '悬疑'), 'published', UTC_TIMESTAMP(6)),
     ('starport-courier', '星港快递', '星游工坊',
      '驾驶飞船穿过布满残骸的星港，在燃料耗尽前收齐五件货物。每一次转向都关系到配送结果。',
-     '/starport-cover.webp', JSON_ARRAY('益智', '街机'), 'published', UTC_TIMESTAMP(6))
+     '/starport-cover.webp', JSON_ARRAY('益智', '街机'), 'published', UTC_TIMESTAMP(6)),
+    ('apex-coast', '赤湾竞速', '星游工坊',
+     '在赤湾赛道上驾驶赛车，掌握入弯和加速时机，挑战自己的最快单圈。',
+     '/discover-landscape.webp', JSON_ARRAY('竞速', '驾驶'), 'published', UTC_TIMESTAMP(6))
 ON DUPLICATE KEY UPDATE slug = games.slug;
 
 CREATE TABLE IF NOT EXISTS game_plays (

@@ -37,7 +37,8 @@ def initialize_database() -> None:
                 connection.exec_driver_sql("ALTER TABLE games ADD COLUMN entry_object_key VARCHAR(512) NULL")
             connection.exec_driver_sql("""
                 UPDATE games SET entry_object_key = CONCAT(slug, '/index.html')
-                WHERE slug IN ('starport-courier', 'library-night-watch') AND entry_object_key IS NULL
+                WHERE slug IN ('starport-courier', 'library-night-watch', 'apex-coast')
+                  AND entry_object_key IS NULL
             """)
         finally:
             connection.exec_driver_sql(f"SELECT RELEASE_LOCK({lock})")

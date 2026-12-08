@@ -8,7 +8,7 @@ from minio.error import S3Error
 from .core.game_storage import GAME_BUCKET, create_game_storage
 
 
-SAMPLE_GAMES = ("starport-courier", "library-night-watch")
+SAMPLE_GAMES = ("starport-courier", "library-night-watch", "apex-coast")
 PUBLIC_EXTENSIONS = (
     "js", "mjs", "css", "png", "jpg", "jpeg", "webp", "gif", "avif", "ico",
     "mp3", "ogg", "wav", "mp4", "webm", "woff", "woff2", "json", "wasm",
