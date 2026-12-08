@@ -1,0 +1,111 @@
+import logging
+import os
+from functools import cache
+from pathlib import Path
+from tempfile import TemporaryDirectory, gettempdir
+from uuid import uuid4
+
+from minio.commonconfig import CopySource
+
+from ..core.game_storage import GAME_BUCKET, PREVIEW_BUCKET, create_game_storage
+from ..models.games import Game
+from ..repositories import create as repository
+from ..schemas.create import CreateTaskStatusResponse, PublishGameResponse, SavePreviewRequest
+from .create_agent import GenerationError, generate_game
+from .exceptions import ServiceError
+from .play import ENTRY_TTL, get_public_signer
+
+
+logger = logging.getLogger(__name__)
+
+
+@cache
+def get_internal_storage():
+    return create_game_storage(os.environ["MINIO_INTERNAL_ORIGIN"])
+
+
+def prepare_task(user_id: str, idea: str) -> tuple[str, TemporaryDirectory]:
+    """建库后创建独立目录，再由调用方安排后台执行。"""
+    if not os.getenv("DEEPSEEK_API_KEY", "").strip():
+        raise ServiceError(503, "游戏生成服务尚未配置 DeepSeek 密钥。")
+    task_id = str(uuid4())
+    repository.create_task(task_id, user_id, idea)
+    try:
+        root = Path(gettempdir()) / "sandbox"
+        root.mkdir(exist_ok=True)
+        directory = TemporaryDirectory(prefix=f"task-{task_id}-", dir=root)
+    except OSError as error:
+        repository.fail_task(task_id, "无法创建游戏生成目录。")
+        raise ServiceError(503, "无法创建游戏生成目录。") from error
+    return task_id, directory
+
+
+def save_preview(task_id: str, entry: Path, metadata: SavePreviewRequest) -> None:
+    """将 HTML 存入私有桶，然后保存游戏草稿和预览状态。"""
+    slug = f"created-{task_id}"
+    object_key = f"{slug}/index.html"
+    try:
+        get_internal_storage().fput_object(
+            PREVIEW_BUCKET, object_key, str(entry), content_type="text/html; charset=utf-8",
+        )
+    except Exception as error:
+        raise GenerationError("无法上传游戏预览到 MinIO。") from error
+    repository.save_preview(task_id, Game(
+        slug=slug, title=metadata.title, description=metadata.description,
+        author="独立创作者", cover_url="/discover-landscape.webp", tags=[],
+        status="draft", entry_object_key=object_key, play_count=0, popularity=0,
+    ))
+
+
+def run_task(task_id: str, idea: str, directory: TemporaryDirectory) -> None:
+    """运行 Agent，并在后台处理结束时清理临时目录。"""
+    with directory as path:
+        try:
+            if not repository.start_task(task_id):
+                return
+            entry = Path(path) / "index.html"
+            generate_game(
+                os.environ["DEEPSEEK_API_KEY"].strip(), idea, entry,
+                lambda metadata: save_preview(task_id, entry, metadata),
+            )
+        except GenerationError as error:
+            logger.warning("Game generation %s failed: %s", task_id, error)
+            repository.fail_task(task_id, str(error))
+        except Exception:
+            logger.exception("Game generation %s failed", task_id)
+            repository.fail_task(task_id, "游戏生成或草稿入库失败，请重新提交。")
+
+
+def get_task_status(task_id: str, user_id: str) -> CreateTaskStatusResponse:
+    result = repository.get_task(task_id, user_id)
+    if result is None:
+        raise ServiceError(404, "生成任务不存在。")
+    task, object_key = result
+    response = CreateTaskStatusResponse(
+        task_id=task_id, status=task.status, game_slug=task.game_slug, error=task.error,
+    )
+    if task.status == "preview_ready" and object_key:
+        try:
+            response.preview_url = get_public_signer().presigned_get_object(
+                PREVIEW_BUCKET, object_key, expires=ENTRY_TTL,
+            )
+        except Exception as error:
+            raise ServiceError(503, "暂时无法签发游戏预览地址。") from error
+        response.expires_in = int(ENTRY_TTL.total_seconds())
+    return response
+
+
+def copy_to_published_bucket(object_key: str) -> None:
+    try:
+        get_internal_storage().copy_object(GAME_BUCKET, object_key, CopySource(PREVIEW_BUCKET, object_key))
+    except Exception as error:
+        raise ServiceError(503, "暂时无法发布游戏产物，请重试。") from error
+
+
+def publish_game(task_id: str, user_id: str) -> PublishGameResponse:
+    found, slug = repository.publish_preview(task_id, user_id, copy_to_published_bucket)
+    if not found:
+        raise ServiceError(404, "生成任务不存在。")
+    if slug is None:
+        raise ServiceError(409, "任务当前不可发布。")
+    return PublishGameResponse(game_slug=slug)

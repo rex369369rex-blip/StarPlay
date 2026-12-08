@@ -40,5 +40,6 @@ def initialize_database() -> None:
                 WHERE slug IN ('starport-courier', 'library-night-watch', 'apex-coast')
                   AND entry_object_key IS NULL
             """)
+            connection.exec_driver_sql((SQL_DIRECTORY / "create.sql").read_text(encoding="utf-8"))
         finally:
             connection.exec_driver_sql(f"SELECT RELEASE_LOCK({lock})")

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from minio.error import S3Error
 
-from .core.game_storage import GAME_BUCKET, create_game_storage
+from .core.game_storage import GAME_BUCKET, PREVIEW_BUCKET, create_game_storage
 
 
 SAMPLE_GAMES = ("starport-courier", "library-night-watch", "apex-coast")
@@ -19,6 +19,8 @@ def main() -> None:
     storage = create_game_storage(os.environ["MINIO_INTERNAL_ORIGIN"])
     if not storage.bucket_exists(GAME_BUCKET):
         storage.make_bucket(GAME_BUCKET)
+    if not storage.bucket_exists(PREVIEW_BUCKET):
+        storage.make_bucket(PREVIEW_BUCKET)
 
     # Only put published artifacts in this bucket. HTML always requires a signature.
     storage.set_bucket_policy(GAME_BUCKET, json.dumps({

@@ -102,7 +102,9 @@ services:
     build: ./backend
     environment:
       <<: [*mysql-client, *rabbitmq-client, *game-heat, *minio]
+      MINIO_INTERNAL_ORIGIN: http://minio:9000
       GAME_ASSET_ORIGIN: ${GAME_ASSET_ORIGIN:-http://127.0.0.1:8081}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       REDIS_URL: redis://redis:6379/0
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Set AUTH_JWT_SECRET in .env}
       AUTH_ORIGIN: ${AUTH_ORIGIN:-http://localhost:8080}

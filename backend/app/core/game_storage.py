@@ -5,6 +5,7 @@ from minio import Minio
 
 
 GAME_BUCKET = "games"
+PREVIEW_BUCKET = "game-previews"
 
 
 def create_game_storage(origin: str) -> Minio:
