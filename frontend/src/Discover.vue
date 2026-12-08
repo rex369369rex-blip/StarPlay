@@ -111,40 +111,39 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="shell discover">
-    <header class="topbar discover-topbar">
-      <a class="brand" href="/" aria-label="星游工坊发现页">
-        <span class="brand-mark" aria-hidden="true">✦</span>
-        <span>星游工坊<span class="brand-english">STARPLAY STUDIO</span></span>
+  <div class="discover">
+    <header class="discover-topbar">
+      <a class="brand" href="/" aria-label="星游工坊首页">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>星游工坊</span>
       </a>
       <nav class="discover-nav" aria-label="主导航">
-        <a href="/" :aria-current="atHome ? 'page' : undefined">发现</a>
-        <a href="/create">创作</a>
+        <a href="/" :aria-current="atHome ? 'page' : undefined">首页</a>
+        <a href="/create">创作工坊</a>
       </nav>
+      <label v-if="atHome" class="search-field">
+        <span class="search-icon" aria-hidden="true"></span>
+        <input v-model="search" class="game-search" type="search" aria-label="搜索游戏、作者或标签"
+          placeholder="搜索游戏、作者或标签" />
+      </label>
       <div class="discover-actions">
-        <input v-if="atHome" v-model="search" class="game-search" type="search" aria-label="搜索游戏"
-          placeholder="搜索游戏…" />
         <a v-if="user" class="account-link" href="/create" aria-label="前往账号">我的账号</a>
-        <a v-else class="orange-link" :href="loginUrl">登录</a>
+        <a v-else class="primary-action" :href="loginUrl">登录</a>
       </div>
     </header>
 
     <main v-if="atHome" class="discover-content">
       <section class="discover-hero" aria-labelledby="discover-title">
         <div class="hero-copy">
-          <h1 id="discover-title">在这里，<br />发现有趣的游戏</h1>
-          <p>来自星游工坊的创意作品。</p>
-          <a href="#games" class="explore-link">探索作品 <span aria-hidden="true">→</span></a>
+          <h1 id="discover-title">在这里，发现有趣的游戏</h1>
+          <p>探索星游工坊社区发布的网页游戏</p>
         </div>
       </section>
-      <section id="games" class="games-shelf" aria-labelledby="shelf-title" tabindex="-1">
-        <div class="shelf-header">
-          <h2 id="shelf-title"><span aria-hidden="true">✦</span> 精选推荐</h2>
-          <div v-if="tags.length" class="tag-filters" aria-label="按标签筛选">
-            <button type="button" :aria-pressed="!tag" @click="tag = ''">全部</button>
-            <button v-for="name in tags" :key="name" type="button" :aria-pressed="tag === name"
-              @click="tag = name">{{ name }}</button>
-          </div>
+      <section id="games" class="games-shelf" aria-label="游戏列表">
+        <div v-if="tags.length" class="tag-filters" role="group" aria-label="按标签筛选">
+          <button type="button" :aria-pressed="!tag" @click="tag = ''">全部</button>
+          <button v-for="name in tags" :key="name" type="button" :aria-pressed="tag === name"
+            @click="tag = name">{{ name }}</button>
         </div>
         <p v-if="loading" class="page-state" role="status">正在加载作品…</p>
         <div v-else-if="pageError" class="page-state">
@@ -154,29 +153,34 @@ onMounted(load)
         <p v-else-if="!visibleGames.length" class="page-state" role="status">暂无符合条件的作品。</p>
         <div v-else class="game-grid">
           <article v-for="item in visibleGames" :key="item.slug" class="game-card">
-            <a class="game-card-link" :href="`/games/${item.slug}`">
+            <a class="game-card-cover" :href="`/games/${item.slug}`" :aria-label="item.title" tabindex="-1">
               <img :src="item.cover_url" alt="" width="800" height="450" />
-              <h3>{{ item.title }}</h3>
             </a>
-            <p class="author">{{ item.author }}</p>
-            <p class="game-snippet">{{ item.description }}</p>
-            <ul class="game-tags" aria-label="标签"><li v-for="name in item.tags" :key="name">{{ name }}</li></ul>
-            <footer class="game-card-footer">
-              <time :datetime="item.published_at">{{ dateFormat.format(new Date(item.published_at)) }}</time>
-              <button type="button" class="like-button" :disabled="likes[item.slug]?.busy"
-                :aria-pressed="item.liked" :aria-label="`${item.liked ? '取消点赞' : '点赞'} ${item.title}`"
-                @click="toggleLike(item)">
-                <span aria-hidden="true">{{ item.liked ? '♥' : '♡' }}</span> {{ item.like_count }}
-              </button>
-            </footer>
-            <p v-if="likes[item.slug]?.error" class="interaction-error" role="alert">{{ likes[item.slug].error }}</p>
+            <div class="game-card-body">
+              <div class="game-card-meta">
+                <span class="author-avatar" aria-hidden="true">{{ [...item.author.trim()][0] }}</span>
+                <span class="author">{{ item.author }}</span>
+                <ul class="game-tags" aria-label="标签"><li v-for="name in item.tags" :key="name">{{ name }}</li></ul>
+              </div>
+              <h2><a :href="`/games/${item.slug}`">{{ item.title }}</a></h2>
+              <p class="game-snippet">{{ item.description }}</p>
+              <footer class="game-card-footer">
+                <button type="button" class="like-button" :disabled="likes[item.slug]?.busy"
+                  :aria-pressed="item.liked" :aria-label="`${item.liked ? '取消点赞' : '点赞'} ${item.title}`"
+                  @click="toggleLike(item)">
+                  <span aria-hidden="true">{{ item.liked ? '♥' : '♡' }}</span> {{ item.like_count }}
+                </button>
+                <time v-if="item.published_at" :datetime="item.published_at">{{ dateFormat.format(new Date(item.published_at)) }}</time>
+              </footer>
+              <p v-if="likes[item.slug]?.error" class="interaction-error" role="alert">{{ likes[item.slug].error }}</p>
+            </div>
           </article>
         </div>
       </section>
     </main>
 
     <main v-else class="discover-content detail-content">
-      <a href="/" class="back-link">← 返回发现</a>
+      <a href="/" class="back-link">← 返回首页</a>
       <p v-if="loading" class="page-state" role="status">正在加载作品…</p>
       <div v-else-if="pageError" class="page-state">
         <p role="alert">{{ pageError }}</p>
@@ -189,7 +193,7 @@ onMounted(load)
               <h1 id="game-title">{{ game.title }}</h1>
               <p class="detail-byline">
                 <span>{{ game.author }}</span>
-                <time :datetime="game.published_at">{{ dateFormat.format(new Date(game.published_at)) }}发布</time>
+                <time v-if="game.published_at" :datetime="game.published_at">{{ dateFormat.format(new Date(game.published_at)) }}发布</time>
               </p>
             </div>
             <ul class="game-tags" aria-label="标签"><li v-for="name in game.tags" :key="name">{{ name }}</li></ul>
@@ -213,7 +217,7 @@ onMounted(load)
               :disabled="commentBusy" @input="commentOperation = null; commentError = ''"></textarea>
             <div class="comment-actions">
               <span>{{ draft.length }} / 500</span>
-              <button type="submit" class="orange-link" :disabled="commentBusy || !draft.trim()">
+              <button type="submit" class="primary-action" :disabled="commentBusy || !draft.trim()">
                 {{ commentBusy ? '正在处理…' : commentOperation ? '重试提交' : '发表评论' }}
               </button>
             </div>

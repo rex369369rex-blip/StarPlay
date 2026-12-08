@@ -117,74 +117,60 @@ async function signOut() {
 </script>
 
 <template>
-  <div class="shell">
-    <header class="topbar">
-      <a class="brand" href="/" aria-label="星游工坊发现页">
-        <span class="brand-mark" aria-hidden="true">✦</span>
-        <span>星游工坊<span class="brand-english">STARPLAY STUDIO</span></span>
+  <main class="auth-layout">
+    <section class="auth-panel" :aria-labelledby="checking ? undefined : 'auth-title'">
+      <a class="brand auth-brand" href="/" aria-label="星游工坊首页">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>星游工坊</span>
       </a>
-      <a v-if="user" class="top-link" href="/create" aria-current="page">创作空间</a>
-      <span v-else class="top-label">创作者账号</span>
-    </header>
+      <div v-if="checking" class="panel-inner loading" role="status">正在检查登录状态…</div>
+      <div v-else-if="user" class="panel-inner">
+        <h1 id="auth-title">创作空间</h1>
+        <p class="intro">当前登录账号</p>
+        <p class="account-email">{{ user.email }}</p>
+        <p v-if="error" class="feedback error" role="alert">{{ error }}</p>
+        <button class="primary" type="button" :disabled="busy" @click="signOut">
+          {{ busy ? '正在退出…' : '退出登录' }}
+        </button>
+      </div>
+      <div v-else class="panel-inner">
+        <h1 id="auth-title">{{ isRegister ? '创建你的账号' : '登录你的账号' }}</h1>
+        <p class="intro">{{ isRegister ? '使用邮箱注册星游工坊账号' : '登录后即可进入创作工坊' }}</p>
 
-    <main class="auth-layout">
-      <figure class="artwork" aria-label="暮色下，一只背着行囊的猫眺望远处的城堡">
-        <figcaption><span aria-hidden="true">✦</span> 想象你的下一个游戏世界</figcaption>
-      </figure>
-
-      <section class="auth-panel" :aria-labelledby="checking ? undefined : 'auth-title'">
-        <div v-if="checking" class="panel-inner loading" role="status">正在检查登录状态…</div>
-        <div v-else-if="user" class="panel-inner">
-          <div class="account-icon" aria-hidden="true">✦</div>
-          <h1 id="auth-title">创作空间</h1>
-          <p class="intro">当前登录账号</p>
-          <p class="account-email">{{ user.email }}</p>
-          <p v-if="error" class="feedback error" role="alert">{{ error }}</p>
-          <button class="primary" type="button" :disabled="busy" @click="signOut">
-            {{ busy ? '正在退出…' : '退出登录' }}
-          </button>
-        </div>
-        <div v-else class="panel-inner">
-          <div class="mode-switch" aria-label="账号操作">
-            <button type="button" :class="{ active: !isRegister }" :aria-pressed="!isRegister"
-              :disabled="busy" @click="selectMode('login')">登录</button>
-            <button type="button" :class="{ active: isRegister }" :aria-pressed="isRegister"
-              :disabled="busy" @click="selectMode('register')">注册</button>
+        <form @submit.prevent="submit">
+          <label for="email">邮箱</label>
+          <div class="field">
+            <input id="email" v-model="email" type="email" name="email" autocomplete="username"
+              placeholder="you@example.com" maxlength="254" required :disabled="busy" />
           </div>
-          <h1 id="auth-title">{{ isRegister ? '创建你的账号' : '欢迎回到工坊' }}</h1>
-          <p class="intro">{{ isRegister ? '使用邮箱注册，开启你的创作之旅。' : '使用邮箱登录，进入你的创作空间。' }}</p>
-
-          <form @submit.prevent="submit">
-            <label for="email">邮箱地址</label>
-            <div class="field">
-              <span class="field-icon mail" aria-hidden="true"></span>
-              <input id="email" v-model="email" type="email" name="email" autocomplete="username"
-                placeholder="you@example.com" maxlength="254" required :disabled="busy" />
-            </div>
-            <label for="password">密码</label>
-            <div class="field">
-              <span class="field-icon lock" aria-hidden="true"></span>
-              <input id="password" v-model="password" :type="showPassword ? 'text' : 'password'"
-                name="password" :autocomplete="isRegister ? 'new-password' : 'current-password'"
-                :placeholder="isRegister ? '至少 8 个字符' : '输入密码'" :minlength="isRegister ? 8 : 1"
-                maxlength="128" required :disabled="busy" />
-              <button class="password-toggle" type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-                :aria-pressed="showPassword" @click="showPassword = !showPassword">
-                <span class="eye" :class="{ hidden: !showPassword }" aria-hidden="true"></span>
-              </button>
-            </div>
-            <p v-if="error" class="feedback error" role="alert">{{ error }}</p>
-            <p v-if="notice" class="feedback notice" role="status">{{ notice }}</p>
-            <button class="primary" type="submit" :disabled="busy">
-              {{ busy ? '正在提交…' : isRegister ? '创建账号' : '登录' }} <span aria-hidden="true">→</span>
+          <label for="password">密码</label>
+          <div class="field">
+            <input id="password" v-model="password" :type="showPassword ? 'text' : 'password'"
+              name="password" :autocomplete="isRegister ? 'new-password' : 'current-password'"
+              :placeholder="isRegister ? '至少 8 个字符' : '输入密码'" :minlength="isRegister ? 8 : 1"
+              maxlength="128" required :disabled="busy" />
+            <button class="password-toggle" type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+              :aria-pressed="showPassword" :disabled="busy" @click="showPassword = !showPassword">
+              <span class="eye" :class="{ hidden: !showPassword }" aria-hidden="true"></span>
             </button>
-          </form>
-          <div v-if="googleEnabled" class="google-entry">
-            <span class="method-divider">或</span>
-            <a class="google-button" href="/api/auth/google/start">使用 Google 继续</a>
           </div>
+          <p v-if="error" class="feedback error" role="alert">{{ error }}</p>
+          <p v-if="notice" class="feedback notice" role="status">{{ notice }}</p>
+          <button class="primary" type="submit" :disabled="busy">
+            {{ busy ? '正在提交…' : isRegister ? '创建账号' : '登录' }}
+          </button>
+        </form>
+        <p class="mode-switch">
+          {{ isRegister ? '已有账号？' : '还没有账号？' }}
+          <button type="button" :disabled="busy" @click="selectMode(isRegister ? 'login' : 'register')">
+            {{ isRegister ? '返回登录' : '立即注册' }}
+          </button>
+        </p>
+        <div v-if="googleEnabled" class="google-entry">
+          <span class="method-divider">或使用以下方式</span>
+          <a class="google-button" href="/api/auth/google/start">使用 Google 继续</a>
         </div>
-      </section>
-    </main>
-  </div>
+      </div>
+    </section>
+  </main>
 </template>
