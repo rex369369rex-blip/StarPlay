@@ -4,7 +4,7 @@
 
 1. 复制 `.env.example` 为 `.env`，填写 `MYSQL_PASSWORD` 和至少 32 字节的随机 `AUTH_JWT_SECRET`。`AUTH_ORIGIN` 默认对应本地浏览器地址 `http://localhost:8080`。
 2. 在仓库根目录运行 `docker compose up --build`。Compose 启动 MySQL、Redis、RabbitMQ、FastAPI、Vue 和游戏互动 Worker。打开 [发现页](http://localhost:8080) 或 [账号页面](http://localhost:8080/login)。
-3. 切到「注册」，填写邮箱和至少 8 字符的密码。注册成功后登录，进入 `/create` 查看当前账号。刷新页面确认会话恢复，退出后重新访问 `/create` 应回到登录页。
+3. 切到「注册」，填写邮箱和至少 8 字符的密码。注册成功后登录，进入 `/create`。从导航打开「我的账号」查看邮箱，刷新页面确认会话恢复。退出后重新访问 `/create` 应回到登录页。
 
 浏览器通过同源代理访问 FastAPI。HTTPS 入口需要将 `AUTH_ORIGIN` 设为对应的 `https://` 源，服务会为刷新 Cookie 加上 `Secure`。
 

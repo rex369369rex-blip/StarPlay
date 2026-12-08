@@ -5,3 +5,15 @@
 __pycache__/
 node_modules/
 dist/
+
+/docs/PRD.md
+/docs/TECH-SPEC.md
+/docs/AUTH-DESIGN.md
+/docs/HOME-DESIGN.md
+/docs/PLAY-DESIGN.md
+/docs/CREATE-TRACE.md
+/docs/images/auth-data-model.png
+/docs/images/auth-google-flow.png
+/docs/images/core-user-journey.png
+/docs/images/system-overview.png
+/examples/create-workbench.html
