@@ -81,7 +81,15 @@ def compile_graph(task_id: str, conversation_id: str, directory: Path, save_prev
         prompt = repository.get_event(task_id, "prompt") or {}
         attachments = prompt.get("attachments", [])
         inputs = {"idea": state["idea"], "attachments": attachments}
-        user_content = planner_user_content(state["idea"], attachments)
+        source = prompt.get("source")
+        idea = state["idea"]
+        if source:
+            inputs["source_version"] = source
+            idea = (
+                f"继续创作《{source['title']}》v{source['version']}。现有简介：{source['description']}。"
+                f"保留用户未要求修改的玩法和内容。\n本次修改：{idea}"
+            )
+        user_content = planner_user_content(idea, attachments)
         try:
             gdd = GameDesign.model_validate(
                 model.invoke("planner", "planner", PLANNER, inputs, user_content=user_content),
@@ -101,6 +109,11 @@ def compile_graph(task_id: str, conversation_id: str, directory: Path, save_prev
         inputs = {"gdd": state["gdd"], "test_failure": state.get("tests")}
         if state.get("artifact"):
             inputs["previous_html"] = load_artifact(state["artifact"]).decode()
+        else:
+            source = (repository.get_event(task_id, "prompt") or {}).get("source")
+            if source:
+                inputs["previous_html"] = load_artifact(source["entry_object_key"]).decode()
+                inputs["revision_instruction"] = "在这份现有 HTML 上修改，保留本次创意未要求修改的部分。"
         result = model.invoke("coder", run, CODER, inputs, max_tokens=24_000)
         html = result.get("html")
         if not isinstance(html, str) or not html.strip() or len(html.encode()) > 768_000:

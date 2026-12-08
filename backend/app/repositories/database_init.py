@@ -35,6 +35,8 @@ def initialize_database() -> None:
                     )
             if "entry_object_key" not in columns:
                 connection.exec_driver_sql("ALTER TABLE games ADD COLUMN entry_object_key VARCHAR(512) NULL")
+            if "version" not in columns:
+                connection.exec_driver_sql("ALTER TABLE games ADD COLUMN version BIGINT UNSIGNED NOT NULL DEFAULT 1")
             connection.exec_driver_sql("""
                 UPDATE games SET entry_object_key = CONCAT(slug, '/index.html')
                 WHERE slug IN ('starport-courier', 'library-night-watch', 'apex-coast')
@@ -53,5 +55,16 @@ def initialize_database() -> None:
                     CHARACTER SET ascii COLLATE ascii_bin NULL,
                     ADD FOREIGN KEY (conversation_id) REFERENCES generation_tasks(id)
                 """)
+            connection.exec_driver_sql("""
+                INSERT INTO game_versions (task_id, game_slug, version, title, description, cover_url, tags,
+                                           entry_object_key, published_object_key, published_at)
+                SELECT t.id, g.slug, g.version, g.title, g.description, g.cover_url, g.tags, g.entry_object_key,
+                       CASE WHEN t.status = 'published' THEN g.entry_object_key END,
+                       CASE WHEN t.status = 'published' THEN COALESCE(g.published_at, t.created_at) END
+                FROM generation_tasks t INNER JOIN games g ON g.slug = t.game_slug
+                LEFT JOIN game_versions v ON v.task_id = t.id
+                WHERE v.task_id IS NULL AND g.entry_object_key IS NOT NULL
+                  AND t.status IN ('preview_ready', 'published')
+            """)
         finally:
             connection.exec_driver_sql(f"SELECT RELEASE_LOCK({lock})")

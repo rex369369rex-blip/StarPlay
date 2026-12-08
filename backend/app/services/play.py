@@ -17,6 +17,7 @@ ENTRY_TTL = timedelta(minutes=5)
 class GameLaunch(BaseModel):
     entry_url: str
     expires_in: int
+    version: int
 
 
 @cache
@@ -25,9 +26,10 @@ def get_public_signer():
 
 
 def get_game_launch(slug: str) -> GameLaunch:
-    object_key = get_published_game_entry(slug)
-    if object_key is None:
+    entry = get_published_game_entry(slug)
+    if entry is None:
         raise ServiceError(404, "游戏暂无可用入口。")
+    object_key, version = entry
     if not object_key.startswith(f"{slug}/") or ENTRY_PATTERN.fullmatch(object_key) is None:
         raise ServiceError(503, "游戏入口配置无效。")
     try:
@@ -35,4 +37,4 @@ def get_game_launch(slug: str) -> GameLaunch:
     except (KeyError, ValueError) as error:
         raise ServiceError(503, "游戏资源服务暂时不可用。") from error
     entry_url = signer.presigned_get_object(GAME_BUCKET, object_key, expires=ENTRY_TTL)
-    return GameLaunch(entry_url=entry_url, expires_in=int(ENTRY_TTL.total_seconds()))
+    return GameLaunch(entry_url=entry_url, expires_in=int(ENTRY_TTL.total_seconds()), version=version)

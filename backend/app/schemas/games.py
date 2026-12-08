@@ -17,6 +17,7 @@ class GameMetadata(BaseModel):
     published_at: datetime | None
     play_count: int
     like_count: int
+    version: int = 1
 
     @field_validator("published_at")
     @classmethod

@@ -34,6 +34,7 @@ const composerDisabled = computed(() => busy.value || isRunning.value || Boolean
 const hasDraft = computed(() => task.value?.status === 'preview_ready')
 const isPublished = computed(() => task.value?.status === 'published')
 const title = computed(() => task.value?.draft?.title)
+const selectedVersion = computed(() => task.value?.version)
 const stages = {
   pending: '等待生成',
   generating: '正在生成',
@@ -96,6 +97,7 @@ function reset() {
   previewError.value = ''
   previewUrl.value = ''
   previewLoading.value = false
+  if (location.search) history.replaceState(null, '', location.pathname)
   remember()
   void nextTick(() => composer.value?.focus())
 }
@@ -158,7 +160,7 @@ async function connectTask(id, { reloadPreview = false, retries = 0 } = {}) {
       } else if (['preview_ready', 'failed', 'published'].includes(event)) {
         terminal = true
         task.value = { ...task.value, ...data }
-        if (event === 'preview_ready' && (!previewUrl.value || reloadPreview)) await loadPreview(data)
+        if (data.preview_url && (!previewUrl.value || reloadPreview)) await loadPreview(data)
       }
       if (eventId) cursor = eventId
     })
@@ -182,12 +184,14 @@ async function start(text, selected = attachments.value) {
   busy.value = true
   submitError.value = ''
   try {
-    const created = await submitCreation(prompt, task.value?.conversation_id, selected)
+    const source = hasDraft.value || isPublished.value ? task.value.task_id : task.value?.source_task_id
+    const created = await submitCreation(prompt, task.value?.conversation_id, selected, source)
     if (disposed) return
     reset()
     idea.value = prompt
     sentAttachments.value = selected
     task.value = created
+    if (source) history.replaceState(null, '', '/create?' + new URLSearchParams({ work: created.task_id }))
     remember()
     void connectTask(created.task_id)
   } catch (error) {
@@ -210,16 +214,26 @@ async function publish(metadata) {
 
 onMounted(() => {
   document.title = '创作工作台 · 星游工坊'
+  const query = new URLSearchParams(location.search)
+  if (query.has('new')) {
+    reset()
+    return
+  }
+  const selected = query.get('work')
+  let saved
   try {
-    const saved = JSON.parse(sessionStorage.getItem(storageKey))
-    if (!saved?.id) return
-    task.value = { task_id: saved.id }
+    saved = JSON.parse(sessionStorage.getItem(storageKey))
+  } catch {
+    // A selected work remains available independently of tab storage.
+  }
+  const id = selected || saved?.id
+  if (!id) return
+  task.value = { task_id: id }
+  if (saved?.id === id) {
     idea.value = saved.idea || ''
     sentAttachments.value = saved.attachments || []
-    void connectTask(saved.id)
-  } catch {
-    // An invalid or unavailable saved task is equivalent to an empty workbench.
   }
+  void connectTask(id)
 })
 onUnmounted(() => {
   disposed = true
@@ -235,7 +249,7 @@ onUnmounted(() => {
       <button class="workbench-button workbench-new" type="button" :disabled="busy || isRunning" @click="reset">＋ 新建创作</button>
       <button v-if="idea" class="workbench-thread" type="button" aria-current="true" :title="idea"
         @click="chat?.scrollTo({ top: 0 })">{{ idea }}</button>
-      <a class="workbench-account" href="/profile" title="我的账号">我的账号</a>
+      <a class="workbench-account" href="/works">我的作品</a>
     </aside>
     <section class="workbench-conversation" aria-labelledby="workbench-title">
       <header class="workbench-top"><h1 id="workbench-title">创作工作台</h1></header>
@@ -269,7 +283,8 @@ onUnmounted(() => {
       <div class="workbench-compose">
         <form @submit.prevent="start(input)">
           <textarea ref="composer" v-model="input" aria-label="游戏创意" rows="2" maxlength="2000"
-            placeholder="输入游戏创意…" :disabled="composerDisabled" required></textarea>
+            :placeholder="selectedVersion ? '描述你想继续修改的内容…' : '输入游戏创意…'"
+            :disabled="composerDisabled" required></textarea>
           <ul v-if="attachments.length" class="workbench-attachments" aria-label="已选附件">
             <li v-for="(file, index) in attachments" :key="index">
               <span :title="file.name">{{ file.name }}</span>
@@ -298,7 +313,7 @@ onUnmounted(() => {
       <header class="workbench-top">
         <h2 id="workbench-preview-title">游戏预览</h2>
         <div class="workbench-toolbar">
-          <button class="workbench-button" type="button" :disabled="!hasDraft || previewLoading"
+          <button class="workbench-button" type="button" :disabled="(!hasDraft && !isPublished) || previewLoading"
             @click="connectTask(task.task_id, { reloadPreview: true })">↻ 重新加载</button>
           <button class="workbench-button workbench-primary" type="button" :disabled="!hasDraft || !previewUrl"
             @click="releaseForm?.open()">发布游戏</button>
@@ -308,7 +323,7 @@ onUnmounted(() => {
         <div class="workbench-preview-bar">
           <strong>{{ hasDraft || previewUrl ? 'index.html' : '等待生成文件' }}</strong>
           <span class="workbench-state" :data-state="task?.status" role="status">
-            {{ hasDraft ? '草稿 · 待发布' : statusLabel }}
+            {{ selectedVersion ? 'v' + selectedVersion + ' · ' : '' }}{{ hasDraft ? '草稿 · 待发布' : statusLabel }}
           </span>
         </div>
         <div class="workbench-stage">

@@ -12,11 +12,11 @@ from ..agent.models.deepseek import GenerationError
 from ..agent.tools.attachments import persist_attachments, validate_attachments
 from ..agent.workflow.graph import execute_graph
 from ..core.game_storage import GAME_BUCKET, PREVIEW_BUCKET, get_internal_storage
-from ..models.games import Game
+from ..models.create import GameVersion
 from ..repositories import create as repository
 from ..schemas.create import (
     CreateTaskRequest, CreateTaskStatusResponse, DraftGameResponse, PublishGameRequest,
-    PublishGameResponse, SavePreviewRequest,
+    PublishGameResponse, SavePreviewRequest, WorkResponse,
 )
 from .exceptions import ServiceError
 from .play import ENTRY_TTL, get_public_signer
@@ -32,6 +32,7 @@ def prepare_task(user_id: str, submission: CreateTaskRequest) -> tuple[str, str,
         raise ServiceError(503, "游戏生成服务尚未配置 DeepSeek 密钥。")
     task_id = str(uuid4())
     conversation_id = str(submission.conversation_id) if submission.conversation_id else None
+    source_task_id = str(submission.source_task_id) if submission.source_task_id else None
     attachments = validate_attachments(submission.attachments)
 
     def save_attachments() -> list[dict]:
@@ -41,9 +42,11 @@ def prepare_task(user_id: str, submission: CreateTaskRequest) -> tuple[str, str,
             raise ServiceError(503, "暂时无法保存创作附件，请重试。") from error
 
     try:
-        conversation_id = repository.create_task(task_id, user_id, submission.idea, conversation_id, save_attachments)
+        conversation_id = repository.create_task(
+            task_id, user_id, submission.idea, conversation_id, save_attachments, source_task_id=source_task_id,
+        )
     except LookupError:
-        raise ServiceError(404, "创作会话不存在。") from None
+        raise ServiceError(404, "找不到该作品版本。" if source_task_id else "创作会话不存在。") from None
     except ValueError:
         raise ServiceError(409, "该创作会话已有生成任务。") from None
     try:
@@ -62,19 +65,21 @@ def task_directory(task_id: str) -> TemporaryDirectory:
 
 def save_preview(task_id: str, entry: Path, metadata: SavePreviewRequest, *, attempt: int = 0) -> None:
     """将 HTML 存入私有桶，然后保存游戏草稿和预览状态。"""
-    slug = f"created-{task_id}"
-    object_key = f"{slug}/index.html"
+    source = (repository.get_event(task_id, "prompt") or {}).get("source")
+    slug = source["slug"] if source else f"created-{task_id}"
+    number = source["next_version"] if source else 1
+    object_key = f"{slug}/v{number}/{task_id}/index.html"
     try:
         get_internal_storage().fput_object(
             PREVIEW_BUCKET, object_key, str(entry), content_type="text/html; charset=utf-8",
         )
     except Exception as error:
         raise GenerationError("无法上传游戏预览到 MinIO。") from error
-    repository.save_preview(task_id, Game(
-        slug=slug, title=metadata.title, description=metadata.description,
-        author="独立创作者", cover_url="/discover-landscape.webp", tags=[],
-        status="draft", entry_object_key=object_key, play_count=0, popularity=0,
-    ), attempt=attempt)
+    repository.save_preview(task_id, GameVersion(
+        task_id=task_id, game_slug=slug, version=number, title=metadata.title, description=metadata.description,
+        cover_url=source["cover_url"] if source else "/discover-landscape.webp",
+        tags=source["tags"] if source else [], entry_object_key=object_key,
+    ), source=source, attempt=attempt)
 
 
 def run_task(task_id: str, conversation_id: str, idea: str, directory: TemporaryDirectory, resume: bool = False) -> None:
@@ -109,23 +114,35 @@ def get_task_record(task_id: str, user_id: str):
 
 
 def get_task_status(task_id: str, user_id: str) -> CreateTaskStatusResponse:
-    task, game = get_task_record(task_id, user_id)
+    task, version = get_task_record(task_id, user_id)
+    source = (repository.get_event(task_id, "prompt") or {}).get("source")
     response = CreateTaskStatusResponse(
         task_id=task_id, conversation_id=task.conversation_id or task_id,
-        status=task.status, game_slug=task.game_slug, error=task.error,
+        status=task.status, game_slug=version.game_slug if version else None, error=task.error,
+        version=version.version if version else None, source_task_id=source["task_id"] if source else None,
     )
-    if task.status == "preview_ready" and game and game.entry_object_key:
+    if version and task.status in ("preview_ready", "published"):
         try:
             response.preview_url = get_public_signer().presigned_get_object(
-                PREVIEW_BUCKET, game.entry_object_key, expires=ENTRY_TTL,
+                PREVIEW_BUCKET, version.entry_object_key, expires=ENTRY_TTL,
             )
         except Exception as error:
             raise ServiceError(503, "暂时无法签发游戏预览地址。") from error
         response.expires_in = int(ENTRY_TTL.total_seconds())
-        response.draft = DraftGameResponse(
-            title=game.title, description=game.description, cover_url=game.cover_url, tags=game.tags,
-        )
+        response.draft = DraftGameResponse.model_validate(version, from_attributes=True)
     return response
+
+
+def list_works(user_id: str, limit: int, offset: int) -> list[WorkResponse]:
+    return [
+        WorkResponse(
+            **DraftGameResponse.model_validate(version, from_attributes=True).model_dump(),
+            slug=game.slug, task_id=version.task_id,
+            status="published" if status == "published" and game.status == "published" else "draft",
+            published_version=game.version if game.status == "published" else None,
+        )
+        for version, status, game in repository.latest_available_versions(user_id, limit, offset)
+    ]
 
 
 def get_cover_format(cover: bytes) -> tuple[str, str]:
@@ -147,12 +164,12 @@ def get_cover_format(cover: bytes) -> tuple[str, str]:
     raise ServiceError(422, "封面须为 PNG、JPEG、WebP 或 AVIF 图片。")
 
 
-def prepare_publication(game: Game, metadata: PublishGameRequest | None, cover: bytes | None) -> None:
+def prepare_publication(game: GameVersion, metadata: PublishGameRequest | None, cover: bytes | None) -> None:
     """准备公开产物和展示字段，由仓储随发布状态一并提交。"""
     cover_key = cover_url = media_type = None
     if cover is not None:
         extension, media_type = get_cover_format(cover)
-        cover_key = f"{game.slug}/cover-{sha256(cover).hexdigest()}.{extension}"
+        cover_key = f"{game.game_slug}/cover-{sha256(cover).hexdigest()}.{extension}"
         origin = os.getenv("GAME_ASSET_ORIGIN", "").rstrip("/")
         cover_url = f"{origin}/{GAME_BUCKET}/{cover_key}"
         if not origin or len(cover_url) > 255:
@@ -173,14 +190,15 @@ def prepare_publication(game: Game, metadata: PublishGameRequest | None, cover: 
         game.tags = metadata.tags
     if cover_url is not None:
         game.cover_url = cover_url
+    game.published_object_key = object_key
 
 
 def publish_game(
     task_id: str, user_id: str, metadata: PublishGameRequest | None = None, cover: bytes | None = None,
 ) -> PublishGameResponse:
-    found, slug = repository.publish_preview(task_id, user_id, lambda game: prepare_publication(game, metadata, cover))
+    found, version = repository.publish_preview(task_id, user_id, lambda game: prepare_publication(game, metadata, cover))
     if not found:
         raise ServiceError(404, "生成任务不存在。")
-    if slug is None:
-        raise ServiceError(409, "任务当前不可发布。")
-    return PublishGameResponse(game_slug=slug)
+    if version is None:
+        raise ServiceError(409, "该预览当前不可发布，请从作品集打开最新版本。")
+    return PublishGameResponse(game_slug=version.game_slug, version=version.version)

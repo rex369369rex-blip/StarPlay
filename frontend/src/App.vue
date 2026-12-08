@@ -3,8 +3,11 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { authProviders, currentUser, login, logout, register } from './auth'
 import SiteHeader from './SiteHeader.vue'
 import CreateWorkbench from './CreateWorkbench.vue'
+import MyWorks from './MyWorks.vue'
 
 const isProfile = location.pathname === '/profile'
+const isWorks = location.pathname === '/works'
+const memberDestination = isProfile ? '/profile' : isWorks ? '/works' : '/create'
 const mode = ref(location.pathname === '/register' ? 'register' : 'login')
 const isRegister = computed(() => mode.value === 'register')
 const user = ref(null)
@@ -17,7 +20,7 @@ const error = ref('')
 const notice = ref('')
 const googleEnabled = ref(false)
 const requestedPath = new URLSearchParams(location.search).get('next') || ''
-const returnPath = /^\/(?:ranking|favorites|profile|search|games\/[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(requestedPath) ? requestedPath : ''
+const returnPath = /^\/(?:ranking|favorites|profile|works|search|create(?:\?work=[0-9a-f-]{36})?|games\/[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(requestedPath) ? requestedPath : ''
 const googleErrors = new Map([
   ['unavailable', 'Google 登录尚未配置。'],
   ['expired', '这次 Google 登录已失效，请重新开始。'],
@@ -48,12 +51,13 @@ async function restore() {
   try {
     user.value = await currentUser()
     if (returnPath) location.replace(returnPath)
-    else if (!isProfile) navigate('/create', true)
+    else navigate(memberDestination, true)
   } catch (failure) {
     user.value = null
     if (failure.status !== 401) error.value = failure.message
-    if (isProfile && failure.status === 401) location.replace('/login?next=%2Fprofile')
-    else if (location.pathname === '/create') navigate('/login', true)
+    if (failure.status === 401 && (isProfile || isWorks || (location.pathname === '/create' && location.search))) {
+      location.replace('/login?' + new URLSearchParams({ next: location.pathname + location.search }))
+    } else if (location.pathname === '/create') navigate('/login', true)
   } finally {
     checking.value = false
   }
@@ -94,7 +98,7 @@ async function submit() {
       password.value = ''
       showPassword.value = false
       if (returnPath) location.replace(returnPath)
-      else navigate('/create', true)
+      else navigate(memberDestination, true)
     }
   } catch (failure) {
     error.value = failure.message
@@ -126,8 +130,9 @@ async function signOut() {
 
 <template>
   <div v-if="user && !checking" class="member-layout">
-    <CreateWorkbench v-if="!isProfile" :user="user" />
+    <CreateWorkbench v-if="!isProfile && !isWorks" :user="user" />
     <SiteHeader v-else :user="user" />
+    <MyWorks v-if="isWorks" />
     <main v-if="isProfile" class="member-page discover-content">
       <section class="member-panel" aria-labelledby="member-title">
         <h1 id="member-title">我的账号</h1>
@@ -136,6 +141,7 @@ async function signOut() {
         <p v-if="error" class="feedback error" role="alert">{{ error }}</p>
         <div class="member-actions">
           <a class="primary-action" href="/favorites">我的收藏</a>
+          <a class="outline-button" href="/works">我的作品</a>
           <button class="outline-button" type="button" :disabled="busy" @click="signOut">
             {{ busy ? '正在退出…' : '退出登录' }}
           </button>

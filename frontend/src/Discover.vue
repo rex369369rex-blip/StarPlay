@@ -218,6 +218,7 @@ onMounted(load)
               <div class="game-card-meta">
                 <span class="author-avatar" aria-hidden="true">{{ [...item.author.trim()][0] }}</span>
                 <span class="author">{{ item.author }}</span>
+                <span v-if="item.version" class="version-label">v{{ item.version }}</span>
                 <ul class="game-tags" aria-label="标签"><li v-for="name in item.tags" :key="name">{{ name }}</li></ul>
               </div>
               <div class="game-card-title">
@@ -266,6 +267,7 @@ onMounted(load)
               <h1 id="game-title">{{ game.title }}</h1>
               <p class="detail-byline">
                 <span>{{ game.author }}</span>
+                <span v-if="game.version" class="version-label">v{{ game.version }}</span>
                 <time v-if="game.published_at" :datetime="game.published_at">{{ dateFormat.format(new Date(game.published_at)) }}发布</time>
                 <span>{{ game.play_count }} 次游玩</span>
               </p>

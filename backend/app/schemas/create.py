@@ -14,6 +14,7 @@ class CreateTaskRequest(BaseModel):
     idea: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     conversation_id: UUID | None = None
     attachments: list[CreationAttachmentRequest] = Field(default_factory=list, max_length=3)
+    source_task_id: UUID | None = None
 
 
 class CreateTaskResponse(BaseModel):
@@ -27,6 +28,7 @@ class DraftGameResponse(BaseModel):
     description: str
     cover_url: str
     tags: list[str]
+    version: int
 
 
 class CreateTaskStatusResponse(BaseModel):
@@ -38,11 +40,21 @@ class CreateTaskStatusResponse(BaseModel):
     expires_in: int | None = None
     error: str | None = None
     draft: DraftGameResponse | None = None
+    version: int | None = None
+    source_task_id: UUID | None = None
 
 
 class PublishGameResponse(BaseModel):
     game_slug: str
+    version: int
     status: Literal["published"] = "published"
+
+
+class WorkResponse(DraftGameResponse):
+    slug: str
+    task_id: UUID
+    status: Literal["draft", "published"]
+    published_version: int | None = None
 
 
 class WriteGameRequest(BaseModel):

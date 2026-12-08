@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 def build_game_detail(game: Game, like_count: int, liked: bool, favorited: bool) -> dict:
     """组装现有作品 API 字段，将数据库时间标记为 UTC。"""
     return {
-        "slug": game.slug, "title": game.title, "author": game.author,
+        "slug": game.slug, "title": game.title, "author": game.author, "version": game.version,
         "description": game.description, "cover_url": game.cover_url, "tags": game.tags,
         "published_at": game.published_at.replace(tzinfo=timezone.utc),
         "like_count": like_count, "liked": liked, "play_count": game.play_count, "favorited": favorited,

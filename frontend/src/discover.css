@@ -193,6 +193,7 @@
 .back-link:hover { text-decoration: underline; }
 .game-detail-header { display: flex; gap: 12px 25px; align-items: center; margin: 12px 0 15px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .detail-byline { display: flex; flex-wrap: wrap; gap: 8px 14px; color: var(--muted); margin: 5px 0 0; font-size: .87rem; }
+.version-label { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
 .detail-like { margin-left: auto; border-color: var(--line); }
 .game-preview { position: relative; margin: 0; overflow: hidden; border-radius: 18px; }
 .game-preview img { aspect-ratio: 16 / 9; }

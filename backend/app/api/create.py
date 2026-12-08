@@ -1,12 +1,12 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
 from ..schemas.create import (
-    CreateTaskRequest, CreateTaskResponse, CreateTaskStatusResponse, PublishGameRequest, PublishGameResponse,
+    CreateTaskRequest, CreateTaskResponse, CreateTaskStatusResponse, PublishGameRequest, PublishGameResponse, WorkResponse,
 )
 from ..services import create
 from ..services.create_events import events
@@ -16,6 +16,15 @@ from ..utils.auth import get_current_user_id, require_same_origin
 
 router = APIRouter(prefix="/api/create/tasks", tags=["create"])
 Creator = Annotated[str, Depends(get_current_user_id)]
+
+
+@router.get("/me/works")
+def list_works(
+    user_id: Creator, response: Response, limit: Annotated[int, Query(ge=1, le=60)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[WorkResponse]:
+    response.headers["Cache-Control"] = "no-store"
+    return create.list_works(user_id, limit, offset)
 
 
 @router.post("", status_code=202, dependencies=[Depends(require_same_origin)])

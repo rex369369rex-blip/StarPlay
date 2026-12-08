@@ -24,6 +24,7 @@ class Game(Base):
     entry_object_key: Mapped[str | None] = mapped_column(VARCHAR(512))
     play_count: Mapped[int] = mapped_column(BIGINT(unsigned=True))
     popularity: Mapped[int] = mapped_column(BIGINT(unsigned=True))
+    version: Mapped[int] = mapped_column(BIGINT(unsigned=True), server_default="1")
 
 
 class GameLike(Base):

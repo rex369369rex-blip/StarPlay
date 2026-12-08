@@ -17,11 +17,15 @@ async function request(path = '', options) {
   return data
 }
 
-export function submitCreation(idea, conversationId, attachments = []) {
+export function submitCreation(idea, conversationId, attachments = [], sourceTaskId) {
   return request('', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ idea, conversation_id: conversationId, attachments }),
+    body: JSON.stringify({ idea, conversation_id: conversationId, attachments, source_task_id: sourceTaskId }),
   })
+}
+
+export function fetchMyWorks(limit, offset) {
+  return request('/me/works?' + new URLSearchParams({ limit, offset }))
 }
 
 export async function streamCreation(id, lastId, signal, onEvent) {
@@ -63,8 +67,10 @@ export function publishCreation(id, metadata) {
 
 export async function checkPreview(task) {
   const url = new URL(task.preview_url)
-  if (!['https:', 'http:'].includes(url.protocol) ||
-      url.pathname !== '/game-previews/' + task.game_slug + '/index.html') {
+  const prefix = '/game-previews/' + task.game_slug + '/'
+  const entry = url.pathname.slice(prefix.length)
+  if (!['https:', 'http:'].includes(url.protocol) || !url.pathname.startsWith(prefix) ||
+      (entry !== 'index.html' && entry !== 'v' + task.version + '/' + task.task_id + '/index.html')) {
     throw new Error('预览地址无效。')
   }
   const response = await fetch(url, {
