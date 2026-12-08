@@ -199,11 +199,15 @@
 .play-overlay {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
   padding: 12px;
   background: #101a3573;
 }
+.play-load-error { margin: 0; padding: 8px 14px; border-radius: 10px; background: #101a35; color: #fff; font-weight: 700; }
 .play-start { gap: 10px; padding: 11px 22px; box-shadow: 0 5px 22px #07163360; font-size: 1rem; }
 .player-toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-bottom: 10px; }
 .game-frame { display: block; width: 100%; height: clamp(410px, 54vw, 610px); border: 0; border-radius: 18px; background: #edf2fa; }

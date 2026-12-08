@@ -11,6 +11,7 @@ const player = ref(null)
 const startButton = ref(null)
 const frame = ref(null)
 const busy = ref(false)
+const launchFailed = ref(false)
 const error = ref('')
 let pendingPlay
 
@@ -33,13 +34,26 @@ async function recordPlay(operation) {
 async function launch({ reload = false } = {}) {
   if (busy.value) return
   busy.value = true
+  launchFailed.value = false
   error.value = ''
   try {
     if (!reload) pendingPlay ??= { id: crypto.randomUUID() }
     const { entry_url } = await gameRequest(`games/${props.game.slug}/play`)
     const url = new URL(entry_url)
     if (!['http:', 'https:'].includes(url.protocol) || !url.pathname.startsWith(`/games/${props.game.slug}/`)) {
-      throw new Error('游戏入口无效，请稍后重试。')
+      throw new Error('Invalid game entry')
+    }
+    // A cross-origin iframe cannot expose its HTTP status to the player.
+    const response = await fetch(url, {
+      headers: { Range: 'bytes=0-0' },
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    })
+    if (response.body) await response.body.cancel().catch(() => {})
+    if (!response.ok || !response.headers.get('Content-Type')?.startsWith('text/html')) {
+      throw new Error('Game entry unavailable')
     }
     entry.value = ''
     await nextTick()
@@ -50,8 +64,11 @@ async function launch({ reload = false } = {}) {
     }
     await nextTick()
     frame.value?.focus()
-  } catch (failure) {
-    error.value = failure.message
+  } catch {
+    entry.value = ''
+    launchFailed.value = true
+    await nextTick()
+    startButton.value?.focus()
   } finally {
     busy.value = false
   }
@@ -60,6 +77,7 @@ async function launch({ reload = false } = {}) {
 async function close() {
   if (document.fullscreenElement === player.value) await document.exitFullscreen().catch(() => {})
   entry.value = ''
+  launchFailed.value = false
   error.value = ''
   await nextTick()
   startButton.value?.focus()
@@ -80,8 +98,9 @@ async function fullscreen() {
     <figure v-if="!entry" class="game-preview">
       <img :src="game.cover_url" :alt="game.title + '封面'" width="800" height="450" />
       <div class="play-overlay">
+        <p v-if="launchFailed" class="play-load-error" role="alert">游戏加载失败</p>
         <button ref="startButton" type="button" class="primary-action play-start" :disabled="busy" @click="launch()">
-          <span aria-hidden="true">▶</span>{{ busy ? '正在获取游戏入口…' : error ? '重试游玩' : '开始游玩' }}
+          <span aria-hidden="true">▶</span>{{ busy ? '正在获取游戏入口…' : launchFailed ? '重试游玩' : '开始游玩' }}
         </button>
       </div>
     </figure>
