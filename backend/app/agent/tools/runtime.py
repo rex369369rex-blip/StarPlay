@@ -47,6 +47,12 @@ class WriteFile(Arguments):
     content: str = Field(min_length=1, max_length=768_000)
 
 
+class EditFile(Arguments):
+    filename: Literal["index.html"]
+    target_content: str = Field(min_length=1, max_length=768_000)
+    replacement_content: str = Field(max_length=768_000)
+
+
 class ReadArtifact(Arguments):
     key: str = Field(pattern=r"^(trace/[a-f0-9-]{36}/[a-z0-9-]+-index\.html|created-[a-f0-9-]+/(v[0-9]+/[a-f0-9-]+/)?index\.html)$")
 
@@ -96,6 +102,8 @@ class Tool:
 ACTORS = frozenset({"planner", "coder", "tester", "reviewer"})
 REGISTRY = {
     "read_file": Tool(ReadFile, ACTORS, LOCAL_TIMEOUT, description="读取本任务的临时结果文件，按字符 offset 和 limit 分页。"),
+    "edit_file": Tool(EditFile, frozenset({"coder"}), LOCAL_TIMEOUT,
+                      description="在 index.html 中精确替换唯一匹配的文本。保留原始空白，匹配多处时请扩大旧代码片段。"),
     "write_file": Tool(WriteFile, frozenset({"coder", "system"}), LOCAL_TIMEOUT),
     "read_artifact": Tool(ReadArtifact, frozenset({"coder", "tester", "reviewer", "system"}), REMOTE_TIMEOUT, "read_artifact"),
     "playwright": Tool(BrowserTest, frozenset({"tester"}), REMOTE_TIMEOUT, "playwright"),
@@ -223,10 +231,12 @@ class ToolRuntime:
         path.write_text(text, encoding="utf-8")
         return {"path": relative, "summary": summary[:240]}
 
-    def model_tools(self, role: str) -> list[dict]:
-        tool = REGISTRY["read_file"]
-        if role not in tool.roles:
-            return []
-        return [{"type": "function", "function": {
-            "name": "read_file", "description": tool.description, "parameters": tool.arguments.model_json_schema(),
-        }}]
+    def model_tools(self, role: str, *, edit: bool = False) -> list[dict]:
+        names = ("read_file", "edit_file") if edit else ("read_file",)
+        return [
+            {"type": "function", "function": {
+                "name": name, "description": REGISTRY[name].description,
+                "parameters": REGISTRY[name].arguments.model_json_schema(),
+            }}
+            for name in names if role in REGISTRY[name].roles
+        ]

@@ -36,6 +36,24 @@ HTML = ('<!doctype html><html><body><button id="start">Start</button><p id="scor
         'document.querySelector("#score").textContent = "1"</script></body></html>')
 
 
+def check_edit_file(tools, folder):
+    entry = Path(folder) / "index.html"
+    original = b"<!doctype html>\r\n<html><style>body { background-color: white; }</style><body>aaaa</body></html>\r\n"
+    entry.write_bytes(original)
+    args = {"filename": "index.html", "target_content": "background-color: white;", "replacement_content": "background-color: black;"}
+    assert_tool_error(lambda: tools.invoke("reviewer", "edit_file", args), "forbidden")
+    assert_tool_error(lambda: tools.invoke("coder", "edit_file", {**args, "filename": "../index.html"}), "invalid_arguments")
+    assert_tool_error(lambda: tools.invoke("coder", "edit_file", {**args, "target_content": ""}), "invalid_arguments")
+    assert_tool_error(lambda: tools.invoke("coder", "edit_file", {**args, "target_content": "absent"}), "target_not_found")
+    assert_tool_error(lambda: tools.invoke("coder", "edit_file", {**args, "target_content": "aaa"}), "target_not_unique")
+    assert entry.read_bytes() == original
+    assert tools.invoke("coder", "read_file", {"path": "index.html"})["content"] == original.decode()
+    assert tools.invoke("coder", "edit_file", args)["replacements"] == 1
+    assert entry.read_bytes() == original.replace(b"background-color: white;", b"background-color: black;")
+    tools.invoke("coder", "edit_file", {**args, "target_content": "aaaa", "replacement_content": ""})
+    assert b"<body></body>" in entry.read_bytes()
+
+
 class Interrupted(BaseException):
     pass
 
@@ -52,6 +70,7 @@ def assert_tool_error(action, code):
 def check_runtime():
     with TemporaryDirectory() as folder:
         tools = runtime.ToolRuntime("runtime-test", Path(folder))
+        check_edit_file(tools, folder)
         assert_tool_error(lambda: tools.invoke("planner", "write_file", {}), "forbidden")
         assert_tool_error(lambda: tools.invoke("coder", "missing", {}), "unavailable")
         assert_tool_error(lambda: tools.invoke("coder", "write_file", {
@@ -143,6 +162,26 @@ def run(owner):
 
     def execute_tool(name, args, directory, task_id, timeout):
         if name == "model":
+            if any(tool["function"]["name"] == "edit_file" for tool in args["tools"]):
+                message = args["messages"][-1]
+                if message["role"] == "tool" and "replacements" in json.loads(message["content"]):
+                    return {"content": '{"edited":true}', "tool_calls": []}
+                entry = (directory / "index.html").read_text(encoding="utf-8")
+                target, replacement = ('textContent = "0"', 'textContent = "1"')
+                if target not in entry:
+                    target, replacement = replacement, target
+                if message["role"] != "tool":
+                    times["coder"] += 1
+                    target = "deliberately missing"
+                else:
+                    assert json.loads(message["content"])["error"]["code"] == "target_not_found"
+                return {"content": "", "tool_calls": [{
+                    "type": "function", "id": "edit-" + str(len(args["messages"])), "function": {
+                        "name": "edit_file", "arguments": json.dumps({
+                            "filename": "index.html", "target_content": target, "replacement_content": replacement,
+                        }),
+                    },
+                }]}
             return {"content": model_handler(args["messages"], max_tokens=args["max_tokens"]), "tool_calls": []}
         if name == "playwright":
             times["tester"] += 1

@@ -8,7 +8,7 @@ from .runtime import ToolError, task_path
 
 def dispatch(name: str, args: dict, directory: Path, task_id: str):
     if name == "read_file":
-        text = task_path(directory, args["path"]).read_text(encoding="utf-8")
+        text = task_path(directory, args["path"]).read_bytes().decode("utf-8")
         offset, limit = args["offset"], args["limit"]
         if offset > len(text):
             raise ToolError("invalid_arguments", "读取起点超过文件长度。")
@@ -26,6 +26,21 @@ def dispatch(name: str, args: dict, directory: Path, task_id: str):
         temporary.write_bytes(content)
         temporary.replace(path)
         return {"path": args["path"]}
+    if name == "edit_file":
+        filename = args["filename"]
+        path = task_path(directory, filename)
+        content = path.read_bytes().decode("utf-8")
+        target = args["target_content"]
+        start = content.find(target)
+        if start == -1:
+            raise ToolError("target_not_found", "找不到要替换的旧代码，请读取当前文件并复制原文。")
+        if content.find(target, start + 1) != -1:
+            raise ToolError("target_not_unique", "旧代码匹配多处，请加入相邻代码使片段唯一。")
+        updated = content[:start] + args["replacement_content"] + content[start + len(target):]
+        if not updated or len(updated.encode("utf-8")) > 768_000:
+            raise ToolError("invalid_result", "替换后的文件必须非空且不超过 768000 字节。")
+        dispatch("write_file", {"path": filename, "content": updated}, directory, task_id)
+        return {"filename": filename, "replacements": 1}
     if name == "read_artifact":
         from ..memory.store import load_artifact
 
