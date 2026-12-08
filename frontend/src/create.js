@@ -17,10 +17,10 @@ async function request(path = '', options) {
   return data
 }
 
-export function submitCreation(idea, conversationId) {
+export function submitCreation(idea, conversationId, attachments = []) {
   return request('', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ idea, conversation_id: conversationId }),
+    body: JSON.stringify({ idea, conversation_id: conversationId, attachments }),
   })
 }
 

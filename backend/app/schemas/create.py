@@ -4,9 +4,16 @@ from uuid import UUID
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 
+class CreationAttachmentRequest(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    kind: Literal["image", "text"]
+    content: str = Field(max_length=273_068)
+
+
 class CreateTaskRequest(BaseModel):
     idea: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     conversation_id: UUID | None = None
+    attachments: list[CreationAttachmentRequest] = Field(default_factory=list, max_length=3)
 
 
 class CreateTaskResponse(BaseModel):

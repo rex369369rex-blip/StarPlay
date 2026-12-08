@@ -65,7 +65,13 @@ def stream_events(task_id: str, after: int) -> list[GenerationEvent]:
         ).order_by(GenerationEvent.id).limit(100)))
 
 
-def create_task(task_id: str, user_id: str, idea: str, conversation_id: str | None = None) -> str:
+def create_task(
+    task_id: str,
+    user_id: str,
+    idea: str,
+    conversation_id: str | None = None,
+    save_attachments: Callable[[], list[dict]] | None = None,
+) -> str:
     """持久化任务后再安排进程内执行。"""
     with Session(get_db_engine()) as session, session.begin():
         if conversation_id:
@@ -84,7 +90,8 @@ def create_task(task_id: str, user_id: str, idea: str, conversation_id: str | No
             created_at=utc_now(), conversation_id=conversation_id,
         ))
         session.flush()
-        append_event(task_id, "prompt", "user", "input", {"idea": idea}, session)
+        attachments = save_attachments() if save_attachments else []
+        append_event(task_id, "prompt", "user", "input", {"idea": idea, "attachments": attachments}, session)
     return conversation_id
 
 

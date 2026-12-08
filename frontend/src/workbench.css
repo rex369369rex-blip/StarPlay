@@ -42,7 +42,15 @@
 .workbench-compose { padding: 0 clamp(14px, 2.6vw, 37px) 18px; }
 .workbench-compose form { max-width: 615px; margin: auto; padding: 10px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: var(--shadow); }
 .workbench-compose textarea { display: block; width: 100%; min-height: 48px; max-height: 140px; padding: 5px; resize: vertical; border: 0; color: inherit; background: transparent; }
-.workbench-controls { margin-top: 4px; }
+.workbench-controls { margin-top: 4px; justify-content: space-between; }
+.workbench-attachment-picker { position: relative; cursor: pointer; }
+.workbench-attachment-picker:has(input:disabled) { opacity: .65; cursor: default; }
+.workbench-attachment-picker:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.workbench-attachment-picker input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: inherit; }
+.workbench-attachments { display: flex; flex-wrap: wrap; gap: 5px; list-style: none; padding: 0; margin: 6px 0; }
+.workbench-sent-attachments { justify-content: flex-end; margin-top: -18px; margin-bottom: 20px; }
+.workbench-attachments li { display: flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; padding: 3px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-hover); font-size: .8rem; overflow-wrap: anywhere; }
+.workbench-attachments button { color: inherit; border: 0; background: transparent; padding: 0 3px; }
 .workbench-preview-main { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: clamp(16px, 2.25vw, 32px); overflow: auto; }
 .workbench-preview-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; min-height: 30px; margin-bottom: 10px; }
 .workbench-preview-bar strong { font-size: .85rem; }

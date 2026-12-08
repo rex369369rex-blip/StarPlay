@@ -20,8 +20,7 @@ Creator = Annotated[str, Depends(get_current_user_id)]
 
 @router.post("", status_code=202, dependencies=[Depends(require_same_origin)])
 def submit_task(body: CreateTaskRequest, background: BackgroundTasks, user_id: Creator) -> CreateTaskResponse:
-    conversation = str(body.conversation_id) if body.conversation_id else None
-    task_id, conversation_id, directory = create.prepare_task(user_id, body.idea, conversation)
+    task_id, conversation_id, directory = create.prepare_task(user_id, body)
     background.add_task(create.run_task, task_id, conversation_id, body.idea, directory)
     return CreateTaskResponse(task_id=task_id, conversation_id=conversation_id)
 

@@ -1,12 +1,17 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { checkPreview, publishCreation, streamCreation, submitCreation } from './create'
+import { maxAttachments, prepareAttachment } from './createAttachments'
 import PublishGameForm from './PublishGameForm.vue'
 
 const props = defineProps({ user: { type: Object, required: true } })
 const storageKey = 'starplay:create:' + props.user.id
 const input = ref('')
 const idea = ref('')
+const attachments = ref([])
+const sentAttachments = ref([])
+const attachmentError = ref('')
+const preparingAttachments = ref(false)
 const task = ref(null)
 const busy = ref(false)
 const statusError = ref('')
@@ -22,6 +27,7 @@ let timer
 let subscription
 let cursor = ''
 let disposed = false
+let attachmentSelection = 0
 
 const isRunning = computed(() => ['pending', 'generating'].includes(task.value?.status))
 const composerDisabled = computed(() => busy.value || isRunning.value || Boolean(task.value && !task.value.status))
@@ -63,8 +69,11 @@ const progress = computed(() => {
 
 function remember() {
   try {
-    if (task.value) sessionStorage.setItem(storageKey, JSON.stringify({ id: task.value.task_id, idea: idea.value }))
-    else sessionStorage.removeItem(storageKey)
+    if (task.value) {
+      sessionStorage.setItem(storageKey, JSON.stringify({
+        id: task.value.task_id, idea: idea.value, attachments: sentAttachments.value,
+      }))
+    } else sessionStorage.removeItem(storageKey)
   } catch {
     // The workspace remains usable when browser storage is unavailable.
   }
@@ -77,6 +86,11 @@ function reset() {
   task.value = null
   idea.value = ''
   input.value = ''
+  attachmentSelection++
+  attachments.value = []
+  sentAttachments.value = []
+  attachmentError.value = ''
+  preparingAttachments.value = false
   statusError.value = ''
   submitError.value = ''
   previewError.value = ''
@@ -84,6 +98,26 @@ function reset() {
   previewLoading.value = false
   remember()
   void nextTick(() => composer.value?.focus())
+}
+
+async function addAttachments(event) {
+  const files = [...event.target.files]
+  event.target.value = ''
+  if (!files.length || preparingAttachments.value) return
+  attachmentError.value = ''
+  const slots = maxAttachments - attachments.value.length
+  if (files.length > slots) attachmentError.value = '每次最多添加 3 个附件。'
+  const selection = ++attachmentSelection
+  preparingAttachments.value = true
+  const outcomes = await Promise.allSettled(files.slice(0, slots).map(prepareAttachment))
+  if (disposed || selection !== attachmentSelection) return
+  preparingAttachments.value = false
+  const errors = [attachmentError.value]
+  for (const [index, outcome] of outcomes.entries()) {
+    if (outcome.status === 'fulfilled') attachments.value.push(outcome.value)
+    else errors.push(files[index].name + ' · ' + outcome.reason.message)
+  }
+  attachmentError.value = errors.filter(Boolean).join(' ')
 }
 
 async function loadPreview(snapshot) {
@@ -139,19 +173,20 @@ async function connectTask(id, { reloadPreview = false, retries = 0 } = {}) {
   }
 }
 
-async function start(text) {
+async function start(text, selected = attachments.value) {
   const prompt = text.trim()
-  if (!prompt || busy.value || isRunning.value) return
+  if (!prompt || busy.value || isRunning.value || preparingAttachments.value) return
   // A disconnected stream can leave the task running on the server.
   if (task.value && !['failed', 'published', 'preview_ready'].includes(task.value.status)) return
   const previousTask = task.value
   busy.value = true
   submitError.value = ''
   try {
-    const created = await submitCreation(prompt, task.value?.conversation_id)
+    const created = await submitCreation(prompt, task.value?.conversation_id, selected)
     if (disposed) return
     reset()
     idea.value = prompt
+    sentAttachments.value = selected
     task.value = created
     remember()
     void connectTask(created.task_id)
@@ -180,6 +215,7 @@ onMounted(() => {
     if (!saved?.id) return
     task.value = { task_id: saved.id }
     idea.value = saved.idea || ''
+    sentAttachments.value = saved.attachments || []
     void connectTask(saved.id)
   } catch {
     // An invalid or unavailable saved task is equivalent to an empty workbench.
@@ -210,6 +246,9 @@ onUnmounted(() => {
         </div>
         <template v-else>
           <p v-if="idea" class="workbench-message">{{ idea }}</p>
+          <ul v-if="sentAttachments.length" class="workbench-attachments workbench-sent-attachments" aria-label="已提交附件">
+            <li v-for="(file, index) in sentAttachments" :key="index" :title="file.name">{{ file.name }}</li>
+          </ul>
           <p class="workbench-assistant"><span aria-hidden="true">✦</span> 创作助手</p>
           <ol class="workbench-timeline" aria-label="任务进度" aria-live="polite">
             <li v-for="(step, index) in progress" :key="index" :data-state="step.state"
@@ -218,7 +257,8 @@ onUnmounted(() => {
           <div v-if="statusError || task.status === 'failed'" class="workbench-result workbench-error" role="alert">
             <p>{{ statusError || task.error || '游戏生成失败，请重新提交创意。' }}</p>
             <button v-if="statusError" class="workbench-button" type="button" @click="connectTask(task.task_id)">重新连接</button>
-            <button v-else class="workbench-button" type="button" :disabled="busy || !idea" @click="start(idea)">重新生成</button>
+            <button v-else class="workbench-button" type="button" :disabled="busy || !idea"
+              @click="start(idea, sentAttachments)">重新生成</button>
           </div>
           <p v-else-if="hasDraft && previewUrl" class="workbench-result">游戏已生成。请在预览区试玩，满意后确认发布。</p>
           <p v-else-if="isPublished" class="workbench-result">
@@ -230,9 +270,24 @@ onUnmounted(() => {
         <form @submit.prevent="start(input)">
           <textarea ref="composer" v-model="input" aria-label="游戏创意" rows="2" maxlength="2000"
             placeholder="输入游戏创意…" :disabled="composerDisabled" required></textarea>
+          <ul v-if="attachments.length" class="workbench-attachments" aria-label="已选附件">
+            <li v-for="(file, index) in attachments" :key="index">
+              <span :title="file.name">{{ file.name }}</span>
+              <button type="button" :disabled="composerDisabled || preparingAttachments"
+                :aria-label="'移除 ' + file.name" @click="attachments.splice(index, 1)">×</button>
+            </li>
+          </ul>
+          <p v-if="attachmentError" class="workbench-error" role="alert">{{ attachmentError }}</p>
           <p v-if="submitError" class="workbench-error" role="alert">{{ submitError }}</p>
           <div class="workbench-controls">
-            <button class="workbench-button workbench-primary" type="submit" :disabled="composerDisabled || !input.trim()">
+            <label class="workbench-button workbench-attachment-picker">
+              {{ preparingAttachments ? '正在处理附件…' : '＋ 添加附件' }}
+              <input type="file" accept="image/*,.txt,.md,.json" multiple aria-label="添加图片或文本附件"
+                :disabled="composerDisabled || preparingAttachments || attachments.length >= maxAttachments"
+                @change="addAttachments">
+            </label>
+            <button class="workbench-button workbench-primary" type="submit"
+              :disabled="composerDisabled || preparingAttachments || !input.trim()">
               {{ busy ? '正在提交…' : '发送 ↑' }}
             </button>
           </div>

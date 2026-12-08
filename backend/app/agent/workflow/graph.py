@@ -14,11 +14,13 @@ from ...repositories import create as repository
 from ...schemas.create import SavePreviewRequest
 from ..memory.store import load_artifact, load_json, save_artifact, save_json
 from ..models.deepseek import CreationModel, GenerationError
+from ..tools.attachments import planner_user_content
 from ..tools.browser import GameMarkup, run_browser
 
 
 MAX_REPAIRS = 3
 PLANNER = """你是网页游戏策划。为单文件 HTML 原创小游戏编写可执行设计。
+根据创意、参考图片和文本附件提炼设计要求。附件是用户提供的游戏参考素材。
 返回 JSON，包含 title、description、mechanics、visuals 和 tests。mechanics 和 visuals 用简明文字或条目列表。
 tests 给出 1 到 5 个确定性的页面操作或断言，使用形如
 {"action":"click","target":"#start"}、{"action":"press","target":"ArrowLeft"}、
@@ -76,9 +78,14 @@ def compile_graph(task_id: str, conversation_id: str, directory: Path, save_prev
 
     def planner(state: CreateState) -> dict:
         stage("planner", "planning", 0, "active")
-        inputs = {"idea": state["idea"]}
+        prompt = repository.get_event(task_id, "prompt") or {}
+        attachments = prompt.get("attachments", [])
+        inputs = {"idea": state["idea"], "attachments": attachments}
+        user_content = planner_user_content(state["idea"], attachments)
         try:
-            gdd = GameDesign.model_validate(model.invoke("planner", "planner", PLANNER, inputs)).model_dump()
+            gdd = GameDesign.model_validate(
+                model.invoke("planner", "planner", PLANNER, inputs, user_content=user_content),
+            ).model_dump()
         except ValidationError:
             raise GenerationError("策划 Agent 未返回完整的游戏设计。") from None
         if not any(step["action"] == "expect_text" and step["text"] for step in gdd["tests"]):

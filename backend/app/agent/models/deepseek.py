@@ -90,7 +90,10 @@ class CreationModel:
                 pass
         return memory
 
-    def invoke(self, actor: str, run: str, instruction: str, node_input: dict, max_tokens: int = 4000) -> dict:
+    def invoke(
+        self, actor: str, run: str, instruction: str, node_input: dict, max_tokens: int = 4000,
+        *, user_content: str | list[dict] | None = None,
+    ) -> dict:
         memory = self.compact(actor)
         messages = [{"role": "system", "content": instruction}]
         if memory["summary"]:
@@ -98,7 +101,8 @@ class CreationModel:
         for _, turn in memory["recent"]:
             if turn["run"] != f"{self.task_id}:{run}":
                 messages.extend(turn["messages"])
-        messages.append({"role": "user", "content": json.dumps(node_input, ensure_ascii=False)})
+        content = json.dumps(node_input, ensure_ascii=False) if user_content is None else user_content
+        messages.append({"role": "user", "content": content})
         return self.call(actor, run, messages, max_tokens)
 
     def record_turn(self, actor: str, run: str, node_input: dict, node_output: dict) -> None:
