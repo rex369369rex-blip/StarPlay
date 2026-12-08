@@ -1,20 +1,20 @@
 :root {
   font-family: 'DM Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   color: #15192b;
-  background: #f5f7fb;
+  background: #f4f5f8;
   font-synthesis: none;
-  --canvas: #f5f7fb;
+  --canvas: #f4f5f8;
   --surface: #fff;
   --muted: #535e72;
-  --accent: #0866dc;
+  --accent: #0875ec;
   --accent-hover: #0556bd;
   --accent-soft: #eaf3ff;
   --line: #dce3ee;
   --control-radius: 12px;
   --pill-radius: 999px;
   --shadow: 0 8px 28px #263b6210;
-  --sky-glow: radial-gradient(ellipse at 79% 14%, #d9eaff, transparent 48%),
-    radial-gradient(ellipse at 97% 3%, #eae4fa, transparent 42%);
+  --sky-glow: radial-gradient(ellipse at 75% 8%, #cfd9f4, transparent 50%),
+    radial-gradient(ellipse at 96% 17%, #e6def3, transparent 51%);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -50,35 +50,37 @@ a { color: inherit; text-decoration: none; }
 
 .auth-layout {
   display: grid;
-  align-items: center;
-  grid-template-columns: minmax(0, 480px) 1fr;
+  place-items: center;
   min-height: 100vh;
   min-height: 100svh;
-  padding: clamp(20px, 5vw, 64px) max(24px, calc((100% - 920px) / 2));
+  padding: clamp(18px, 5.6vh, 66px) clamp(16px, 4vw, 48px);
   background: var(--sky-glow), var(--canvas);
 }
 .auth-panel {
-  width: 100%;
+  width: min(100%, clamp(450px, 34.5vw, 710px));
   text-align: center;
-  padding: clamp(24px, 5vw, 48px);
+  padding: clamp(32px, 3.2vw, 66px);
   border: 1px solid #eaf0f7;
-  border-radius: 30px;
+  border-radius: clamp(24px, 2vw, 42px);
   background: var(--surface);
   box-shadow: 0 24px 65px #263b621a;
 }
-.auth-brand { flex-direction: column; gap: 5px; margin-bottom: 26px; }
+.auth-brand { flex-direction: column; gap: 9px; margin-bottom: clamp(26px, 1.9vw, 39px); font-size: clamp(21px, 1.55vw, 32px); }
 .auth-brand .brand-mark { transform: scale(1.22); transform-origin: center bottom; }
 .panel-inner { width: 100%; min-width: 0; }
 .loading { color: var(--muted); }
 h1 { margin: 0; line-height: 1.18; font-size: clamp(27px, 3vw, 38px); letter-spacing: -.035em; }
 .intro { margin: 10px 0 26px; color: var(--muted); font-size: .95rem; line-height: 1.6; }
+.auth-panel h1 { font-size: clamp(27px, 2.08vw, 44px); }
+.auth-panel .intro { margin-bottom: clamp(24px, 1.7vw, 35px); font-size: clamp(.95rem, 1.07vw, 1.375rem); }
 .auth-panel form, .comment-form { display: grid; text-align: left; }
 .auth-panel label, .comment-form label { margin-bottom: 8px; font-size: .9rem; font-weight: 650; }
+.auth-panel label { font-size: clamp(.95rem, 1.05vw, 1.35rem); }
 .field {
   display: flex;
   align-items: center;
-  min-height: 46px;
-  margin-bottom: 18px;
+  min-height: clamp(44px, 2.8vw, 58px);
+  margin-bottom: clamp(16px, 1.36vw, 28px);
   border: 1px solid var(--line);
   border-radius: var(--control-radius);
 }
@@ -94,6 +96,7 @@ h1 { margin: 0; line-height: 1.18; font-size: clamp(27px, 3vw, 38px); letter-spa
   border: 0;
   color: inherit;
   outline: none;
+  font-size: clamp(.95rem, 1.02vw, 1.3rem);
 }
 .field input::placeholder, .game-search::placeholder { color: var(--muted); opacity: 1; }
 .password-toggle {
@@ -118,9 +121,9 @@ h1 { margin: 0; line-height: 1.18; font-size: clamp(27px, 3vw, 38px); letter-spa
   background: var(--accent);
   font-weight: 700;
 }
-.primary { width: 100%; min-height: 46px; padding: 10px 17px; margin-top: 4px; box-shadow: 0 6px 15px #0866dc26; }
+.primary { width: 100%; min-height: clamp(45px, 3vw, 62px); padding: 10px 17px; margin-top: clamp(4px, 1vw, 21px); box-shadow: 0 6px 15px #0866dc26; font-size: clamp(1rem, 1.15vw, 1.5rem); }
 .primary:hover:not(:disabled), .primary-action:hover:not(:disabled) { background: var(--accent-hover); }
-.mode-switch { margin: 15px 0 0; color: var(--muted); font-size: .9rem; }
+.mode-switch { margin: clamp(15px, 1.15vw, 24px) 0 0; color: var(--muted); font-size: clamp(.9rem, 1vw, 1.3rem); }
 .mode-switch button {
   border: 0;
   padding: 6px 2px;
@@ -129,7 +132,7 @@ h1 { margin: 0; line-height: 1.18; font-size: clamp(27px, 3vw, 38px); letter-spa
   font-weight: 650;
 }
 .mode-switch button:hover:not(:disabled) { text-decoration: underline; }
-.google-entry { display: grid; gap: 13px; margin-top: 21px; }
+.google-entry { display: grid; gap: 16px; margin-top: clamp(21px, 1.8vw, 37px); }
 .method-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .84rem; }
 .method-divider::before, .method-divider::after { content: ''; height: 1px; flex: 1; background: var(--line); }
 .google-button {
@@ -145,6 +148,18 @@ h1 { margin: 0; line-height: 1.18; font-size: clamp(27px, 3vw, 38px); letter-spa
 .google-button:hover { background: var(--accent-soft); border-color: #c8ddfa; }
 .account-email { overflow-wrap: anywhere; padding: 14px; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--control-radius); }
 
-@media (max-width: 800px) {
-  .auth-layout { grid-template-columns: minmax(0, 480px); justify-content: center; padding-inline: clamp(14px, 4vw, 28px); }
+.member-page { padding-top: clamp(24px, 4vw, 56px); }
+.member-panel {
+  max-width: 660px;
+  margin-inline: auto;
+  padding: clamp(23px, 4vw, 44px);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.member-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+
+@media (max-width: 500px) {
+  .auth-panel { padding: 30px clamp(18px, 6vw, 30px); }
 }

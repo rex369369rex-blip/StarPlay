@@ -2,21 +2,31 @@
 import { computed, onMounted, ref } from 'vue'
 import { currentUser } from './auth'
 import { gameRequest, submitInteraction } from './games'
-import './discover.css'
+import SiteHeader from './SiteHeader.vue'
+import GamePlayer from './GamePlayer.vue'
 
 const route = location.pathname.match(/^\/games\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/)
 const slug = route?.[1]
-const atHome = location.pathname === '/'
+const atHome = ['/', '/search'].includes(location.pathname)
+const atRanking = location.pathname === '/ranking'
+const atFavorites = location.pathname === '/favorites'
+const atCatalog = atHome || atRanking || atFavorites
 const gamePath = slug ? `games/${slug}` : 'games'
-const loginUrl = '/login?' + new URLSearchParams({ next: slug ? '/games/' + slug : '/' })
+const loginUrl = '/login?' + new URLSearchParams({ next: slug ? '/games/' + slug : atCatalog ? location.pathname : '/' })
+const pageSize = 20
 const user = ref(null)
 const games = ref([])
 const game = ref(null)
 const loading = ref(true)
 const pageError = ref('')
-const search = ref('')
+const search = ref(new URLSearchParams(location.search).get('q') || '')
 const tag = ref('')
 const likes = ref({})
+const favorites = ref({})
+const favoriteListBusy = computed(() => atFavorites && Object.values(favorites.value).some(item => item.busy))
+const nextPage = ref(null)
+const pageMoreBusy = ref(false)
+const pageMoreError = ref('')
 const comments = ref([])
 const nextBefore = ref(null)
 const loadingComments = ref(false)
@@ -28,29 +38,88 @@ const commentError = ref('')
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
 const tags = computed(() => [...new Set(games.value.flatMap(item => item.tags))])
 const visibleGames = computed(() => {
+  if (!atHome) return games.value
   const query = search.value.trim().toLocaleLowerCase()
   return games.value.filter(item => (!tag.value || item.tags.includes(tag.value)) &&
     [item.title, item.author, item.description, ...item.tags].some(value => value.toLocaleLowerCase().includes(query)))
 })
 
+async function loadCatalogPage(path, append = false) {
+  const data = await gameRequest(path, { authenticated: Boolean(user.value) })
+  const items = atRanking ? data.items : data
+  games.value = append ? [...games.value, ...items.filter(item => !games.value.some(game => game.slug === item.slug))] : items
+  nextPage.value = null
+  if (atRanking && data.has_more) {
+    const query = data.source === 'rolling' ? { as_of: data.as_of, offset: data.next_offset } : data.next_cursor
+    nextPage.value = 'feed/hot?' + new URLSearchParams(query)
+  } else if (atFavorites && items.length === pageSize) {
+    const offset = Number(new URL(path, location.origin).searchParams.get('offset')) + pageSize
+    nextPage.value = `me/favorites?limit=${pageSize}&offset=${offset}`
+  }
+}
+
+async function loadMore() {
+  pageMoreBusy.value = true
+  pageMoreError.value = ''
+  try {
+    await loadCatalogPage(nextPage.value, true)
+  } catch (error) {
+    if (error.status === 410 && atRanking) await load()
+    else pageMoreError.value = error.message
+  } finally {
+    pageMoreBusy.value = false
+  }
+}
+
 async function load() {
   loading.value = true
   pageError.value = ''
   try {
-    if (!slug && !atHome) throw new Error('该页面不存在。')
+    if (!slug && !atCatalog) throw new Error('该页面不存在。')
     user.value = await currentUser().catch(() => null)
-    const data = await gameRequest(gamePath, { authenticated: Boolean(user.value) })
+    if (atFavorites && !user.value) {
+      location.replace(loginUrl)
+      return
+    }
     if (slug) {
+      const data = await gameRequest(gamePath, { authenticated: Boolean(user.value) })
       game.value = data
       document.title = `${data.title} · 星游工坊`
-      await loadComments()
+      void loadComments()
     } else {
-      games.value = data
+      if (!atHome) document.title = (atRanking ? '游戏热榜' : '我的收藏') + ' · 星游工坊'
+      await loadCatalogPage(atRanking ? 'feed/hot' : atFavorites ? `me/favorites?limit=${pageSize}` : gamePath)
     }
   } catch (error) {
     pageError.value = error.message
   } finally {
     loading.value = false
+  }
+}
+
+async function toggleFavorite(item) {
+  if (atFavorites && pageMoreBusy.value) return
+  if (!user.value) {
+    location.assign(loginUrl)
+    return
+  }
+  favorites.value[item.slug] = { busy: true }
+  try {
+    const { favorited } = await gameRequest(`games/${item.slug}/favorite`, {
+      authenticated: true, method: 'PUT', body: { favorited: !item.favorited },
+    })
+    item.favorited = favorited
+    if (atFavorites && !favorited) {
+      games.value = games.value.filter(game => game.slug !== item.slug)
+      if (nextPage.value) {
+        const offset = Number(new URL(nextPage.value, location.origin).searchParams.get('offset')) - 1
+        nextPage.value = `me/favorites?limit=${pageSize}&offset=${offset}`
+      }
+    }
+  } catch (error) {
+    favorites.value[item.slug] = { error: error.message }
+  } finally {
+    favorites.value[item.slug].busy = false
   }
 }
 
@@ -107,40 +176,27 @@ async function sendComment() {
   }
 }
 
+if (atHome) document.title = '星游工坊 · 发现游戏'
 onMounted(load)
 </script>
 
 <template>
   <div class="discover">
-    <header class="discover-topbar">
-      <a class="brand" href="/" aria-label="星游工坊首页">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span>星游工坊</span>
-      </a>
-      <nav class="discover-nav" aria-label="主导航">
-        <a href="/" :aria-current="atHome ? 'page' : undefined">首页</a>
-        <a href="/create">创作工坊</a>
-      </nav>
-      <label v-if="atHome" class="search-field">
-        <span class="search-icon" aria-hidden="true"></span>
-        <input v-model="search" class="game-search" type="search" aria-label="搜索游戏、作者或标签"
-          placeholder="搜索游戏、作者或标签" />
-      </label>
-      <div class="discover-actions">
-        <a v-if="user" class="account-link" href="/create" aria-label="前往账号">我的账号</a>
-        <a v-else class="primary-action" :href="loginUrl">登录</a>
-      </div>
-    </header>
+    <SiteHeader v-model:search="search" :active="atHome ? 'home' : atRanking ? 'ranking' : atFavorites ? 'favorites' : ''"
+      :user="user" :login-url="loginUrl" />
 
-    <main v-if="atHome" class="discover-content">
-      <section class="discover-hero" aria-labelledby="discover-title">
+    <main v-if="atCatalog" class="discover-content">
+      <section v-if="atHome" class="discover-hero" aria-labelledby="discover-title">
         <div class="hero-copy">
           <h1 id="discover-title">在这里，发现有趣的游戏</h1>
-          <p>探索星游工坊社区发布的网页游戏</p>
+          <p>免登录畅玩社区 AI 生成的网页游戏</p>
         </div>
       </section>
+      <header v-else class="catalog-title">
+        <h1>{{ atRanking ? '游戏热榜' : '我的收藏' }}</h1>
+      </header>
       <section id="games" class="games-shelf" aria-label="游戏列表">
-        <div v-if="tags.length" class="tag-filters" role="group" aria-label="按标签筛选">
+        <div v-if="atHome && tags.length" class="tag-filters" role="group" aria-label="按标签筛选">
           <button type="button" :aria-pressed="!tag" @click="tag = ''">全部</button>
           <button v-for="name in tags" :key="name" type="button" :aria-pressed="tag === name"
             @click="tag = name">{{ name }}</button>
@@ -150,7 +206,9 @@ onMounted(load)
           <p role="alert">{{ pageError }}</p>
           <button class="outline-button" type="button" @click="load">重新加载</button>
         </div>
-        <p v-else-if="!visibleGames.length" class="page-state" role="status">暂无符合条件的作品。</p>
+        <p v-else-if="!visibleGames.length" class="page-state" role="status">
+          {{ atFavorites ? '还没有收藏的游戏。' : '暂无符合条件的作品。' }}
+        </p>
         <div v-else class="game-grid">
           <article v-for="item in visibleGames" :key="item.slug" class="game-card">
             <a class="game-card-cover" :href="`/games/${item.slug}`" :aria-label="item.title" tabindex="-1">
@@ -162,20 +220,35 @@ onMounted(load)
                 <span class="author">{{ item.author }}</span>
                 <ul class="game-tags" aria-label="标签"><li v-for="name in item.tags" :key="name">{{ name }}</li></ul>
               </div>
-              <h2><a :href="`/games/${item.slug}`">{{ item.title }}</a></h2>
-              <p class="game-snippet">{{ item.description }}</p>
+              <div class="game-card-title">
+                <h2><a :href="`/games/${item.slug}`">{{ item.title }}</a></h2>
+                <time v-if="item.published_at" :datetime="item.published_at">
+                  {{ dateFormat.format(new Date(item.published_at)) }} 发布
+                </time>
+              </div>
               <footer class="game-card-footer">
-                <button type="button" class="like-button" :disabled="likes[item.slug]?.busy"
-                  :aria-pressed="item.liked" :aria-label="`${item.liked ? '取消点赞' : '点赞'} ${item.title}`"
-                  @click="toggleLike(item)">
-                  <span aria-hidden="true">{{ item.liked ? '♥' : '♡' }}</span> {{ item.like_count }}
-                </button>
-                <time v-if="item.published_at" :datetime="item.published_at">{{ dateFormat.format(new Date(item.published_at)) }}</time>
+                <div class="game-card-actions">
+                  <button type="button" class="like-button" :disabled="likes[item.slug]?.busy"
+                    :aria-pressed="item.liked" :aria-label="`${item.liked ? '取消点赞' : '点赞'} ${item.title}（${item.like_count}）`"
+                    @click="toggleLike(item)">
+                    <span aria-hidden="true">{{ item.liked ? '♥' : '♡' }}</span> {{ item.like_count }}
+                  </button>
+                  <button type="button" class="favorite-button" :disabled="favorites[item.slug]?.busy || (atFavorites && pageMoreBusy)"
+                    :aria-pressed="item.favorited" :aria-label="`${item.favorited ? '取消收藏' : '收藏'} ${item.title}`"
+                    @click="toggleFavorite(item)">
+                    <span aria-hidden="true">{{ item.favorited ? '★' : '☆' }}</span>
+                  </button>
+                </div>
+                <span v-if="atRanking">{{ item.heat_score }} 热度</span>
               </footer>
               <p v-if="likes[item.slug]?.error" class="interaction-error" role="alert">{{ likes[item.slug].error }}</p>
+              <p v-if="favorites[item.slug]?.error" class="interaction-error" role="alert">{{ favorites[item.slug].error }}</p>
             </div>
           </article>
         </div>
+        <p v-if="pageMoreError" class="interaction-error" role="alert">{{ pageMoreError }}</p>
+        <button v-if="!loading && !pageError && nextPage" class="outline-button load-more" type="button"
+          :disabled="pageMoreBusy || favoriteListBusy" @click="loadMore">{{ pageMoreBusy ? '正在加载…' : '加载更多' }}</button>
       </section>
     </main>
 
@@ -194,6 +267,7 @@ onMounted(load)
               <p class="detail-byline">
                 <span>{{ game.author }}</span>
                 <time v-if="game.published_at" :datetime="game.published_at">{{ dateFormat.format(new Date(game.published_at)) }}发布</time>
+                <span>{{ game.play_count }} 次游玩</span>
               </p>
             </div>
             <ul class="game-tags" aria-label="标签"><li v-for="name in game.tags" :key="name">{{ name }}</li></ul>
@@ -201,12 +275,14 @@ onMounted(load)
               :aria-pressed="game.liked" :aria-label="game.liked ? '取消点赞' : '点赞'" @click="toggleLike(game)">
               <span aria-hidden="true">{{ game.liked ? '♥' : '♡' }}</span> {{ game.like_count }}
             </button>
+            <button type="button" class="outline-button" :disabled="favorites[game.slug]?.busy"
+              :aria-pressed="game.favorited" @click="toggleFavorite(game)">
+              {{ game.favorited ? '★ 已收藏' : '☆ 收藏' }}
+            </button>
           </header>
           <p v-if="likes[game.slug]?.error" class="interaction-error" role="alert">{{ likes[game.slug].error }}</p>
-          <figure class="game-preview">
-            <img :src="game.cover_url" :alt="game.title + '封面'" width="800" height="450" />
-            <figcaption>暂未开放游玩</figcaption>
-          </figure>
+          <p v-if="favorites[game.slug]?.error" class="interaction-error" role="alert">{{ favorites[game.slug].error }}</p>
+          <GamePlayer :game="game" @played="game.play_count = Math.max(game.play_count, $event)" />
           <p class="detail-description">{{ game.description }}</p>
         </section>
         <section class="comment-section" aria-labelledby="comment-title">

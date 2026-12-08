@@ -1,7 +1,9 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { authProviders, currentUser, login, logout, register } from './auth'
+import SiteHeader from './SiteHeader.vue'
 
+const isProfile = location.pathname === '/profile'
 const mode = ref(location.pathname === '/register' ? 'register' : 'login')
 const isRegister = computed(() => mode.value === 'register')
 const user = ref(null)
@@ -14,7 +16,7 @@ const error = ref('')
 const notice = ref('')
 const googleEnabled = ref(false)
 const requestedPath = new URLSearchParams(location.search).get('next') || ''
-const returnPath = /^\/(?:games\/[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(requestedPath) ? requestedPath : ''
+const returnPath = /^\/(?:ranking|favorites|profile|search|games\/[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(requestedPath) ? requestedPath : ''
 const googleErrors = new Map([
   ['unavailable', 'Google 登录尚未配置。'],
   ['expired', '这次 Google 登录已失效，请重新开始。'],
@@ -45,11 +47,12 @@ async function restore() {
   try {
     user.value = await currentUser()
     if (returnPath) location.replace(returnPath)
-    else navigate('/create', true)
+    else if (!isProfile) navigate('/create', true)
   } catch (failure) {
     user.value = null
     if (failure.status !== 401) error.value = failure.message
-    if (location.pathname === '/create') navigate('/login', true)
+    if (isProfile && failure.status === 401) location.replace('/login?next=%2Fprofile')
+    else if (location.pathname === '/create') navigate('/login', true)
   } finally {
     checking.value = false
   }
@@ -106,6 +109,10 @@ async function signOut() {
     await logout()
     user.value = null
     email.value = ''
+    if (isProfile) {
+      location.replace('/login')
+      return
+    }
     selectMode('login', true)
     notice.value = '已退出登录。'
   } catch (failure) {
@@ -117,22 +124,30 @@ async function signOut() {
 </script>
 
 <template>
-  <main class="auth-layout">
+  <div v-if="user && !checking" class="member-layout">
+    <SiteHeader :active="isProfile ? '' : 'create'" :user="user" />
+    <main class="member-page discover-content">
+      <section class="member-panel" aria-labelledby="member-title">
+        <h1 id="member-title">{{ isProfile ? '我的账号' : '创作空间' }}</h1>
+        <p class="intro">当前登录账号</p>
+        <p class="account-email">{{ user.email }}</p>
+        <p v-if="error" class="feedback error" role="alert">{{ error }}</p>
+        <div class="member-actions">
+          <a class="primary-action" href="/favorites">我的收藏</a>
+          <button class="outline-button" type="button" :disabled="busy" @click="signOut">
+            {{ busy ? '正在退出…' : '退出登录' }}
+          </button>
+        </div>
+      </section>
+    </main>
+  </div>
+  <main v-else class="auth-layout">
     <section class="auth-panel" :aria-labelledby="checking ? undefined : 'auth-title'">
       <a class="brand auth-brand" href="/" aria-label="星游工坊首页">
         <span class="brand-mark" aria-hidden="true"></span>
         <span>星游工坊</span>
       </a>
       <div v-if="checking" class="panel-inner loading" role="status">正在检查登录状态…</div>
-      <div v-else-if="user" class="panel-inner">
-        <h1 id="auth-title">创作空间</h1>
-        <p class="intro">当前登录账号</p>
-        <p class="account-email">{{ user.email }}</p>
-        <p v-if="error" class="feedback error" role="alert">{{ error }}</p>
-        <button class="primary" type="button" :disabled="busy" @click="signOut">
-          {{ busy ? '正在退出…' : '退出登录' }}
-        </button>
-      </div>
       <div v-else class="panel-inner">
         <h1 id="auth-title">{{ isRegister ? '创建你的账号' : '登录你的账号' }}</h1>
         <p class="intro">{{ isRegister ? '使用邮箱注册星游工坊账号' : '登录后即可进入创作工坊' }}</p>
@@ -147,7 +162,7 @@ async function signOut() {
           <div class="field">
             <input id="password" v-model="password" :type="showPassword ? 'text' : 'password'"
               name="password" :autocomplete="isRegister ? 'new-password' : 'current-password'"
-              :placeholder="isRegister ? '至少 8 个字符' : '输入密码'" :minlength="isRegister ? 8 : 1"
+              :placeholder="isRegister ? '至少 8 个字符' : '请输入密码'" :minlength="isRegister ? 8 : 1"
               maxlength="128" required :disabled="busy" />
             <button class="password-toggle" type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'"
               :aria-pressed="showPassword" :disabled="busy" @click="showPassword = !showPassword">
