@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { authProviders, currentUser, login, logout, register } from './auth'
 import SiteHeader from './SiteHeader.vue'
+import CreateWorkbench from './CreateWorkbench.vue'
 
 const isProfile = location.pathname === '/profile'
 const mode = ref(location.pathname === '/register' ? 'register' : 'login')
@@ -125,10 +126,11 @@ async function signOut() {
 
 <template>
   <div v-if="user && !checking" class="member-layout">
-    <SiteHeader :active="isProfile ? '' : 'create'" :user="user" />
-    <main class="member-page discover-content">
+    <CreateWorkbench v-if="!isProfile" :user="user" />
+    <SiteHeader v-else :user="user" />
+    <main v-if="isProfile" class="member-page discover-content">
       <section class="member-panel" aria-labelledby="member-title">
-        <h1 id="member-title">{{ isProfile ? '我的账号' : '创作空间' }}</h1>
+        <h1 id="member-title">我的账号</h1>
         <p class="intro">当前登录账号</p>
         <p class="account-email">{{ user.email }}</p>
         <p v-if="error" class="feedback error" role="alert">{{ error }}</p>
