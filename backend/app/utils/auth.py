@@ -18,7 +18,7 @@ BearerCredentials = Annotated[HTTPAuthorizationCredentials | None, Depends(beare
 def require_same_origin(request: Request) -> None:
     """拒绝浏览器发起的跨源写操作。"""
     origin = request.headers.get("origin")
-    if (origin is not None and origin != request.app.state.auth.origin) or (
+    if (origin is not None and origin not in request.app.state.auth.origins) or (
         request.headers.get("sec-fetch-site") == "cross-site"
     ):
         raise HTTPException(403, "请求来源无效。")

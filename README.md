@@ -2,7 +2,7 @@
 
 ## 本地启动
 
-1. 复制 `.env.example` 为 `.env`，填写 `MYSQL_PASSWORD` 和至少 32 字节的随机 `AUTH_JWT_SECRET`。`AUTH_ORIGIN` 默认对应本地浏览器地址 `http://localhost:8080`。
+1. 复制 `.env.example` 为 `.env`，填写 `MYSQL_PASSWORD` 和至少 32 字节的随机 `AUTH_JWT_SECRET`。`AUTH_ORIGIN` 默认对应本地浏览器地址 `http://localhost:8080`，服务会自动同时接受同协议的 `localhost` 与 `127.0.0.1` 地址；需要其他来源时可在 `AUTH_ORIGINS` 中填写逗号分隔的允许列表。
 2. 在仓库根目录运行 `docker compose up --build`。Compose 启动 MySQL、Redis、RabbitMQ、FastAPI、Vue 和游戏互动 Worker。打开 [发现页](http://localhost:8080) 或 [账号页面](http://localhost:8080/login)。
 3. 切到「注册」，填写邮箱和至少 8 字符的密码。注册成功后登录，进入 `/create`。从导航打开「我的账号」查看邮箱，刷新页面确认会话恢复。退出后重新访问 `/create` 应回到登录页。
 

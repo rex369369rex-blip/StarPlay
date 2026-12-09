@@ -1,6 +1,8 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { checkPreview, fetchConversation, fetchConversations, publishCreation, streamCreation, submitCreation } from './create'
+import {
+  checkPreview, deleteConversation, fetchConversation, fetchConversations, publishCreation, streamCreation, submitCreation,
+} from './create'
 import { attachmentAccept, maxAttachments, prepareAttachment } from './createAttachments'
 import PublishGameForm from './PublishGameForm.vue'
 
@@ -11,6 +13,7 @@ const turns = ref([])
 const historyOpen = ref(false)
 const historyLoading = ref(false)
 const historyError = ref('')
+const deletingConversation = ref('')
 const hasMore = ref(false)
 const conversationError = ref('')
 const input = ref('')
@@ -98,6 +101,24 @@ async function loadHistory(more = false) {
     if (!disposed && request === historyRequest) historyError.value = error.message
   } finally {
     if (request === historyRequest) historyLoading.value = false
+  }
+}
+
+async function removeConversation(item) {
+  if (busy.value || deletingConversation.value) return
+  if (!window.confirm('删除后无法恢复，确定删除这个创作会话吗？')) return
+  deletingConversation.value = item.conversation_id
+  historyError.value = ''
+  try {
+    await deleteConversation(item.conversation_id)
+    if (disposed) return
+    conversations.value = conversations.value.filter((entry) => entry.conversation_id !== item.conversation_id)
+    if (task.value?.task_id === item.task_id || task.value?.task_id === item.conversation_id ||
+        task.value?.conversation_id === item.conversation_id) newConversation()
+  } catch (error) {
+    if (!disposed) historyError.value = error.message
+  } finally {
+    if (!disposed) deletingConversation.value = ''
   }
 }
 
@@ -277,9 +298,9 @@ async function start(text, selected = attachments.value, reuseAttachmentsFrom) {
 async function publish(metadata) {
   const id = task.value.task_id
   const result = await publishCreation(id, metadata)
-  if (!disposed && task.value?.task_id === id) {
-    task.value = { ...task.value, ...result }
-  }
+  if (disposed || task.value?.task_id !== id) return
+  task.value = { ...task.value, ...result }
+  location.assign('/')
 }
 
 onMounted(async () => {
@@ -309,10 +330,14 @@ onUnmounted(() => {
       <nav id="workbench-history" class="workbench-history" :class="{ 'is-open': historyOpen }" aria-label="创作历史">
         <h2>创作历史</h2>
         <ul>
-          <li v-for="item in conversations" :key="item.conversation_id">
+          <li v-for="item in conversations" :key="item.conversation_id" class="workbench-history-item">
             <button class="workbench-thread" type="button" :disabled="busy" :title="item.title"
               :aria-current="item.conversation_id === task?.conversation_id || item.task_id === task?.task_id ? 'true' : undefined"
               @click="openConversation(item.task_id)">{{ item.title }}</button>
+            <button class="workbench-thread-delete" type="button"
+              :disabled="busy || Boolean(deletingConversation)" :aria-label="'删除会话：' + item.title"
+              :title="deletingConversation === item.conversation_id ? '正在删除…' : '删除会话'"
+              @click="removeConversation(item)">×</button>
           </li>
         </ul>
         <p v-if="historyLoading" role="status">正在加载…</p>

@@ -10,6 +10,7 @@ async function request(path = '', options) {
     if (error instanceof AuthError) throw error
     throw new Error('暂时无法连接创作服务。')
   }
+  if (response.status === 204) return null
   const data = await response.json().catch(() => null)
   if (!response.ok || !data) {
     throw new AuthError(typeof data?.detail === 'string' ? data.detail : '创作服务暂时不可用。', response.status)
@@ -40,6 +41,10 @@ export function fetchMyWorks(limit, offset) {
 
 export function fetchConversations(limit, offset) {
   return request('/me/conversations?' + new URLSearchParams({ limit, offset }))
+}
+
+export function deleteConversation(conversationId) {
+  return request('/me/conversations/' + encodeURIComponent(conversationId), { method: 'DELETE' })
 }
 
 export function fetchConversation(taskId, signal) {

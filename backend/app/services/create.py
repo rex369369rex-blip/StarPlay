@@ -138,6 +138,17 @@ def list_conversations(user_id: str, limit: int, offset: int) -> list[Conversati
     ]
 
 
+def delete_conversation(conversation_id: str, user_id: str) -> None:
+    """删除会话历史；生成中和已发布作品的会话保留。"""
+    try:
+        repository.delete_conversation(user_id, conversation_id)
+    except LookupError:
+        raise ServiceError(404, "创作会话不存在。") from None
+    except ValueError as error:
+        message = "正在生成的创作会话不能删除。" if str(error) == "active" else "已发布作品的创作会话不能删除。"
+        raise ServiceError(409, message) from None
+
+
 def get_conversation_turns(task_id: str, user_id: str) -> list[ConversationTurnResponse]:
     """复用任务归属校验，仅返回聊天中可见的字段。"""
     task, _ = get_task_record(task_id, user_id)

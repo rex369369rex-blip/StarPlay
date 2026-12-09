@@ -31,6 +31,12 @@ def list_conversations(
     return create.list_conversations(user_id, limit, offset)
 
 
+@router.delete("/me/conversations/{conversation_id}", status_code=204,
+               dependencies=[Depends(require_same_origin)])
+def delete_conversation(conversation_id: UUID, user_id: Creator) -> None:
+    create.delete_conversation(str(conversation_id), user_id)
+
+
 @router.get("/me/works")
 def list_works(
     user_id: Creator, response: Response, limit: Annotated[int, Query(ge=1, le=60)] = 20,

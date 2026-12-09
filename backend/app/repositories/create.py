@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session, aliased
 
@@ -182,6 +182,38 @@ def latest_available_versions(user_id: str, limit: int, offset: int):
             .order_by(GenerationTask.created_at.desc(), GameVersion.task_id.desc()).offset(offset).limit(limit)
         )
         return [tuple(row) for row in session.execute(query)]
+
+
+def delete_conversation(user_id: str, conversation_id: str) -> None:
+    """删除账号下一个会话的全部任务、事件和版本。"""
+
+    def conversation_tasks(root_id: str) -> list[GenerationTask]:
+        return list(session.scalars(select(GenerationTask).where(
+            GenerationTask.user_id == user_id,
+            or_(GenerationTask.id == root_id, GenerationTask.conversation_id == root_id),
+        ).with_for_update()))
+
+    with Session(get_db_engine()) as session, session.begin():
+        tasks = conversation_tasks(conversation_id)
+        if not tasks:
+            raise LookupError("Conversation not found")
+        # 传入单个轮次 ID 时，回到所属会话根节点删除整段历史。
+        root_id = tasks[0].conversation_id or tasks[0].id
+        if root_id != conversation_id:
+            known = {task.id for task in tasks}
+            tasks.extend(task for task in conversation_tasks(root_id) if task.id not in known)
+        if any(task.status in ("pending", "generating") for task in tasks):
+            raise ValueError("active")
+        if any(task.status == "published" for task in tasks):
+            raise ValueError("published")
+        task_ids = [task.id for task in tasks]
+        session.execute(delete(GenerationEvent).where(GenerationEvent.task_id.in_(task_ids)))
+        session.execute(delete(GameVersion).where(GameVersion.task_id.in_(task_ids)))
+        # 先删轮次任务，再删会话根节点，满足 conversation_id 自引用外键。
+        session.execute(delete(GenerationTask).where(
+            GenerationTask.id.in_(task_ids), GenerationTask.id != root_id,
+        ))
+        session.execute(delete(GenerationTask).where(GenerationTask.id == root_id))
 
 
 def start_task(task_id: str) -> bool:

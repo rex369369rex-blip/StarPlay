@@ -18,8 +18,11 @@
 .workbench-history h2, .workbench-history p { margin: 0 0 8px; color: var(--muted); font-size: .8rem; }
 .workbench-history ul { display: grid; gap: 4px; margin: 0 0 6px; padding: 0; list-style: none; }
 .workbench-history li { min-width: 0; }
-.workbench-thread { width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; border: 0; border-radius: 8px; padding: 9px; text-align: left; background: transparent; color: inherit; }
+.workbench-history-item { display: flex; align-items: center; gap: 2px; }
+.workbench-thread { width: 100%; min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; border: 0; border-radius: 8px; padding: 9px; text-align: left; background: transparent; color: inherit; }
 .workbench-thread:hover, .workbench-thread[aria-current] { background: var(--surface); color: var(--accent-hover); }
+.workbench-thread-delete { flex: none; border: 0; border-radius: 8px; padding: 7px 9px; background: transparent; color: var(--muted); font-size: .95rem; line-height: 1; }
+.workbench-thread-delete:hover:not(:disabled) { background: var(--surface); color: var(--accent-hover); }
 .workbench-account { margin-top: auto; padding: 9px; color: var(--muted); }
 .workbench-account:hover { color: var(--accent-hover); }
 .workbench-conversation, .workbench-preview { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
