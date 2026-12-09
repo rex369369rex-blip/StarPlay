@@ -1,5 +1,6 @@
 import json
 import os
+from itertools import count
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -8,8 +9,26 @@ from ..memory.store import get_memory, load_json, save_artifact, save_json
 from ..tools.runtime import REMOTE_TIMEOUT, ToolError, ToolRuntime, task_path
 
 
+JSON_RETRY_LIMIT = 2
+CONSECUTIVE_TOOL_FAILURE_LIMIT = 3
+
+
 class GenerationError(RuntimeError):
     """可向创作者展示的生成错误。"""
+
+
+def parse_model_json(content: str) -> dict:
+    if not isinstance(content, str):
+        raise ValueError("模型输出必须是 JSON 文本。")
+    try:
+        result = json.loads(content)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"JSON 无法解析（第 {error.lineno} 行，第 {error.colno} 列：{error.msg}）。") from None
+    except RecursionError:
+        raise ValueError("JSON 嵌套层级过深。") from None
+    if not isinstance(result, dict):
+        raise ValueError("JSON 顶层必须是对象。")
+    return result
 
 
 def complete(messages: list[dict], *, max_tokens: int, tools: list[dict]) -> dict:
@@ -57,43 +76,50 @@ class CreationModel:
         existing = repository.get_event(self.task_id, result_key)
         if existing:
             payload = load_json(existing["object_key"]) if "object_key" in existing else existing
-        else:
             try:
-                payload = self.complete_turn(actor, run, messages, max_tokens, allow_tools, edit)
+                result = parse_model_json(payload["content"])
+            except ValueError:
+                # 事件保留首次写入，旧版本留下的无效输出需要另存修正结果。
+                result_key = f"{run}:model:corrected-output"
+                existing = repository.get_event(self.task_id, result_key)
+                if existing:
+                    payload = load_json(existing["object_key"]) if "object_key" in existing else existing
+                    result = parse_model_json(payload["content"])
+        if not existing:
+            try:
+                payload, result = self.complete_turn(actor, run, messages, max_tokens, allow_tools, edit)
             except ToolError as error:
                 repository.append_event(self.task_id, f"{run}:model:error", actor, "model_error", error.as_dict())
                 raise GenerationError(f"{actor} 模型调用失败（{error.code}）：{error}") from None
             repository.append_event(self.task_id, result_key, actor, "model_output",
                                     self.trace_payload(f"{run}-model-output", payload))
-        try:
-            result = json.loads(payload["content"])
-            if not isinstance(result, dict):
-                raise ValueError
-            if edit:
-                if result.get("edited") is not True or "edit_object_key" not in payload:
-                    raise GenerationError("开发 Agent 未确认完成有效的代码替换。")
-                return {"edit_object_key": payload["edit_object_key"]}
-            return result
-        except (ValueError, TypeError):
-            raise GenerationError(f"{actor} 返回的 JSON 格式无效。") from None
+        if edit:
+            if result.get("edited") is not True or "edit_object_key" not in payload:
+                raise GenerationError("开发 Agent 未确认完成有效的代码替换。")
+            return {"edit_object_key": payload["edit_object_key"]}
+        return result
 
     def complete_turn(
         self, actor: str, run: str, messages: list[dict], max_tokens: int, allow_tools: bool, edit: bool,
-    ) -> dict:
+    ) -> tuple[dict, dict]:
         messages = list(messages)
         tools = self.runtime.model_tools(actor, edit=edit) if allow_tools else []
         allowed = {tool["function"]["name"] for tool in tools}
         edited = False
+        json_retries = 0
+        consecutive_tool_failures = 0
         if tools:
             messages[0] = {**messages[0], "content": messages[0]["content"] + (
                 "\n输入若包含 path 和 summary，可调用 read_file 读取该文件，按 next_offset 分页。"
                 "需要修改或审核完整代码时，请读取相关文件的全部页。"
             )}
-        for index in range(24):
+        for index in count():
             step = run if index == 0 else f"{run}-step-{index}"
             repository.append_event(self.task_id, f"{step}:model:input", actor, "model_input",
                                     self.trace_payload(f"{step}-model-input", {"messages": messages}))
             recorded = repository.get_event(self.task_id, f"{step}:model:tools") if edit else None
+            if edit and not recorded:
+                recorded = repository.get_event(self.task_id, f"{step}:model:invalid-json")
             if recorded:
                 message = load_json(recorded["object_key"]) if "object_key" in recorded else recorded
             else:
@@ -103,12 +129,33 @@ class CreationModel:
             calls = message["tool_calls"]
             if not calls:
                 payload = {"content": message["content"]}
+                try:
+                    result = parse_model_json(payload["content"])
+                except ValueError as error:
+                    repository.append_event(
+                        self.task_id, f"{step}:model:invalid-json", actor, "model_error",
+                        {"error": str(error), **self.trace_payload(f"{step}-model-invalid-json", message)},
+                    )
+                    if json_retries >= JSON_RETRY_LIMIT:
+                        raise ToolError(
+                            "invalid_result", f"JSON 格式无效，重试 {JSON_RETRY_LIMIT} 次后仍未修正。{error}",
+                        ) from None
+                    json_retries += 1
+                    content = payload["content"]
+                    messages.extend([
+                        {"role": "assistant", "content": content if isinstance(content, str) else ""},
+                        {"role": "user", "content": (
+                            f"上一条输出有格式错误：{error} "
+                            "请按原要求重新返回一个完整的 JSON 对象，不要添加 Markdown 或说明。"
+                        )},
+                    ])
+                    continue
                 if edited:
                     entry = task_path(self.runtime.directory, "index.html")
                     payload["edit_object_key"] = save_artifact(
                         self.task_id, f"{run}-index.html", entry.read_bytes(), "text/html; charset=utf-8",
                     )
-                return payload
+                return payload, result
             repository.append_event(self.task_id, f"{step}:model:tools", actor, "model_output",
                                     self.trace_payload(f"{step}-model-tools", message))
             messages.append({"role": "assistant", "content": message["content"], "tool_calls": calls})
@@ -133,9 +180,11 @@ class CreationModel:
                     result = {"error": error.as_dict()}
                 kind = "tool_error" if "error" in result else "tool_output"
                 repository.append_event(self.task_id, key + ":output", actor, kind, result)
+                consecutive_tool_failures = consecutive_tool_failures + 1 if kind == "tool_error" else 0
+                if consecutive_tool_failures >= CONSECUTIVE_TOOL_FAILURE_LIMIT:
+                    raise ToolError("execution_error", f"模型连续 {CONSECUTIVE_TOOL_FAILURE_LIMIT} 次工具调用失败，已中断本轮。")
                 messages.append({"role": "tool", "tool_call_id": call["id"],
                                  "content": json.dumps(result, ensure_ascii=False)})
-        raise ToolError("execution_error", "模型调用文件工具次数超过本轮限制。")
 
     def trace_payload(self, name: str, payload: dict) -> dict:
         if len(json.dumps(payload, ensure_ascii=False).encode()) > 32_768:
