@@ -1,4 +1,4 @@
-# 本机查看 MySQL 数据和 MinIO 对象时加载此覆盖文件。
+# Docker Compose 默认加载此文件，为本机开放 MySQL 和 MinIO 控制台。
 services:
   mysql:
     ports:
