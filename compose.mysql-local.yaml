@@ -1,0 +1,11 @@
+# 本机查看 MySQL 数据和 MinIO 对象时加载此覆盖文件。
+services:
+  mysql:
+    ports:
+      - "127.0.0.1:3307:3306"
+
+  minio:
+    environment:
+      MINIO_CONSOLE_ADDRESS: ":9001"
+    ports:
+      - "127.0.0.1:9001:9001"
